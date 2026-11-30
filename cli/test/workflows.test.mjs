@@ -97,7 +97,7 @@ test("both CI copies run the dist check on every OS and audit the bundled parser
   for (const f of files) {
     const text = fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n");
     const testJob = text.slice(text.indexOf("\n  test:\n"), text.indexOf("\n  semgrep:\n"));
-    assert.ok(testJob.includes("os: [ubuntu-latest, macos-latest, windows-latest]") && testJob.includes("run: npm run check:dist"), f);
+    assert.ok(testJob.includes("os: [ubuntu-latest, macos-latest, macos-15-intel, windows-latest]") && testJob.includes("run: npm run check:dist"), f);
     assert.ok(!testJob.includes("check:dist\n        if:"), `${f}: the dist check must run on every matrix entry`);
     assert.ok(text.includes("npm audit --audit-level=low") && !text.includes("--omit=dev"), f);
     assert.ok(text.includes("/cli/package-lock.json") && !text.includes("shrinkwrap"), f);
