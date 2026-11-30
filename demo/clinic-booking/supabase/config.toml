@@ -1,0 +1,11 @@
+# Fake demo project for Rolelock. Nothing here is a real app.
+project_id = "clinic-booking-demo"
+
+[api]
+schemas = ["public"]
+
+[auth]
+enable_signup = true
+
+[functions.refund-order]
+verify_jwt = true

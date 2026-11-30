@@ -1,0 +1,7 @@
+project_id = "fixture-basic-app"
+
+[auth]
+enable_signup = true
+
+[functions.set-plan]
+verify_jwt = false

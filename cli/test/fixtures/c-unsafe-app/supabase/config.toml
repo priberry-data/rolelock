@@ -1,0 +1,7 @@
+project_id = "fixture-c-unsafe"
+
+[auth]
+enable_signup = false
+
+[functions.delete-account]
+verify_jwt = false

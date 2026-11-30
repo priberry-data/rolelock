@@ -1,0 +1,139 @@
+# Publishes rolelock to npm from GitHub with no stored token: npm trusts this workflow (trusted publishing, OIDC) and
+# attaches signed provenance, so anyone can check a version was built from this repo at that tag (THREAT-MODEL SR-17).
+#
+# For github.com/priberry-data/rolelock (paths are relative to the repo root).
+#
+# Release: on main, bump the version in cli/package.json and cli/src/core/version.mjs, run npm run build, commit, then
+# push a tag vX.Y.Z that matches. The publish job waits in the protected "release" Environment for a reviewer.
+# Run it by hand (Actions > Publish to npm > Run workflow) for a dry run that tests and packs but publishes nothing.
+#
+# Rules this file keeps (THREAT-MODEL SR-17 to SR-20): every action pinned to a full commit hash; no caches;
+# permissions: {} at the top and least privilege per job; id-token: write only in the publish job; no npm token
+# anywhere; npm ci --ignore-scripts; no event text inside run:; tests and the dist check run before publishing.
+name: Publish to npm
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: publish-npm
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Test before publishing (${{ matrix.os }})
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install (lockfile only, no install scripts)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Tests
+        run: npm test
+      - name: Bundle matches src/ and runs with nothing installed
+        run: npm run check:dist
+
+  publish:
+    name: Publish (trusted publishing, provenance)
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read # check out the tagged commit
+      id-token: write # npm trusted publishing (OIDC) and the provenance statement
+    defaults:
+      run:
+        shell: bash
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the "tag is on main" check needs main's history
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: npm is new enough for trusted publishing (11.5.1 or later)
+        run: |
+          v="$(npm --version)"
+          node -e 'const [a,b,c]=process.argv[1].split(".").map(Number);process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)' "$v" \
+            || { echo "npm $v is older than 11.5.1"; exit 1; }
+      - name: Install (lockfile only, no install scripts)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Tag matches package.json and the engine version, and is on main
+        run: |
+          v="$(node -p "require('./package.json').version")"
+          [ "$GITHUB_REF_NAME" = "v$v" ] || { echo "Tag $GITHUB_REF_NAME doesn't match package.json $v"; exit 1; }
+          grep -qF "export const VERSION = \"$v\";" src/core/version.mjs || { echo "src/core/version.mjs isn't $v"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "Tag isn't on main"; exit 1; }
+      - name: Tests
+        run: npm test
+      - name: Bundle matches src/ and runs with nothing installed
+        run: npm run check:dist
+      - name: Package contents, no runtime dependencies, no install scripts
+        run: npm pack --dry-run --json | node scripts/check-pack.mjs
+      - name: Refuse while package.json is still private
+        run: |
+          node -e 'process.exit(require("./package.json").private === true ? 1 : 0)' \
+            || { echo "cli/package.json still has \"private\": true. Remove it before publishing."; exit 1; }
+      - name: Publish
+        run: |
+          n="$(node -p "require('./package.json').name")"
+          v="$(node -p "require('./package.json').version")"
+          if [ -n "$(npm view "$n@$v" version 2>/dev/null)" ]; then echo "$n $v is already on npm, nothing to publish"
+          else npm publish --provenance --access public; fi
+
+  dry-run:
+    name: Dry run (publishes nothing)
+    needs: test
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install (lockfile only, no install scripts)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Package contents, no runtime dependencies, no install scripts
+        run: npm pack --dry-run --json | node scripts/check-pack.mjs
+      - name: What a release would publish
+        run: |
+          n="$(node -p "require('./package.json').name")"
+          v="$(node -p "require('./package.json').version")"
+          if [ -n "$(npm view "$n@$v" version 2>/dev/null)" ]; then echo "$n $v is already on npm: bump the version to release."
+          else echo "A tag v$v on main would publish $n $v."; fi

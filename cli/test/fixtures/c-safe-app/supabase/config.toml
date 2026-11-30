@@ -1,0 +1,7 @@
+project_id = "fixture-c-safe"
+
+[functions.stripe-hook]
+verify_jwt = false
+
+[functions.nightly-cleanup]
+verify_jwt = false

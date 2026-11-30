@@ -1,0 +1,11 @@
+# Fake demo project for Rolelock: the clinic booking app with both holes fixed.
+project_id = "clinic-booking-fixed-demo"
+
+[api]
+schemas = ["public"]
+
+[auth]
+enable_signup = true
+
+[functions.request-refund]
+verify_jwt = true

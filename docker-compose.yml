@@ -1,0 +1,30 @@
+# One command to see Rolelock work: `docker compose up`, then open http://127.0.0.1:8088/
+# It scans the three fake apps in ./demo (mounted read-only) and serves the report on this computer only.
+# No secrets, no other mounts, nothing written to disk.
+name: rolelock-demo
+
+services:
+  report:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: rolelock-demo:local
+    user: "node"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    volumes:
+      - type: bind
+        source: ./demo
+        target: /demo
+        read_only: true
+    ports:
+      - "127.0.0.1:8088:8088"
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    restart: "no"

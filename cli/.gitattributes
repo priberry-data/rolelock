@@ -1,0 +1,3 @@
+# dist/ is generated (npm run build) and must match a fresh build byte for byte (npm run check:dist), so git never
+# changes its line endings, on Windows checkouts too.
+dist/** -text

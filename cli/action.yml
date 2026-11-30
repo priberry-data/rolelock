@@ -1,0 +1,101 @@
+# Rolelock GitHub Action. Runs on your own runner; findings stay in your CI.
+#
+# Use it pinned to a full commit hash, never a tag (a tag can be moved):
+#
+#   permissions:
+#     contents: read
+#     security-events: write   # only needed for the SARIF upload
+#   jobs:
+#     rolelock:
+#       runs-on: ubuntu-latest
+#       timeout-minutes: 10
+#       steps:
+#         - uses: actions/checkout@<full commit hash>   # pin it
+#           with:
+#             persist-credentials: false   # fine: on a private repo Rolelock then can't fetch the base branch's
+#                                          # ignore file, so it applies no ignore lines (it shows more, never less)
+#         - uses: priberry-data/rolelock/cli@<full commit hash>   # rolelock 0.1.0, once released
+#
+# Never run it on pull_request_target. Only push, schedule and workflow_dispatch runs use the checked-out ignore file.
+# Every other event (pull requests, merge queues, a workflow_run started by a pull request, issue_comment, check_suite,
+# check_run, repository_dispatch) is treated like a pull request: only the base branch's ignore file applies, and none
+# when the base branch can't be found. See README.md ("GitHub Action") for the public-repo rules.
+name: Rolelock
+description: Finds two holes in Supabase projects. Users who can raise their own role, and edge functions that use the secret key with an id from the request.
+author: Priberry
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  path:
+    description: The folder to scan, relative to the repo root. It must be inside the repo.
+    default: "."
+  fail-on:
+    description: Fail the job on a likely or confirmed finding at least this severe (low, medium, high, critical). No rule blocks at launch, so today only NOT CHECKED fails.
+    default: high
+  fail-on-not-checked:
+    description: Fail the job when part of the project couldn't be read (NOT CHECKED). Set to false to let it pass; the log then says this is off. NOTHING FOUND (a review list of places with no hole found) never fails the job.
+    default: "true"
+  sarif:
+    description: Set to false to never upload SARIF. Otherwise it follows the public-repo rules (private repos upload; public repos upload on pushes, not on pull requests).
+    default: auto
+  public-repo-details:
+    description: On a public repo, print finding names in the log, annotate, and upload SARIF on pull requests too. Anyone signed in to GitHub can then read them. Off by default.
+    default: "false"
+
+outputs:
+  verdict:
+    description: BLOCKED, NOT CHECKED, FINDINGS, NOTHING FOUND or CLEAR.
+    value: ${{ steps.run.outputs.verdict }}
+  exit-code:
+    description: 0 clear, nothing found or findings; 1 blocked; 2 not checked; 3 bad input.
+    value: ${{ steps.run.outputs.exit-code }}
+  json-file:
+    description: Path on the runner to the full JSON result. It holds names, so don't upload it from a public repo.
+    value: ${{ steps.run.outputs.json-file }}
+  sarif-file:
+    description: Path on the runner to the SARIF file, when one was written.
+    value: ${{ steps.run.outputs.sarif-file }}
+
+runs:
+  using: composite
+  steps:
+    - id: node
+      shell: bash
+      run: |
+        ok="$(node -p 'const [a,b]=process.versions.node.split(".").map(Number); (a===22&&b>=18)||a>=25||(a===24&&b>=11)' 2>/dev/null || echo false)"
+        if [ "$ok" = "true" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; fi
+
+    - if: steps.node.outputs.ok != 'true'
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: "24"
+        package-manager-cache: false
+
+    # Nothing is installed: scripts/action-run.mjs runs the bundle that sits in this folder (dist/rolelock.mjs, built
+    # from src/ and checked by CI to match it byte for byte), and the parser's .wasm next to it, SHA-256 checked.
+    # So the action downloads no packages from npm.
+
+    - id: run
+      name: Run Rolelock
+      shell: bash
+      env:
+        ROLELOCK_PATH: ${{ inputs.path }}
+        ROLELOCK_FAIL_ON: ${{ inputs.fail-on }}
+        ROLELOCK_FAIL_ON_NOT_CHECKED: ${{ inputs.fail-on-not-checked }}
+        ROLELOCK_SARIF: ${{ inputs.sarif }}
+        ROLELOCK_PUBLIC_DETAILS: ${{ inputs.public-repo-details }}
+      run: node "$GITHUB_ACTION_PATH/scripts/action-run.mjs"
+
+    - if: steps.run.outputs.upload-sarif == 'true'
+      uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      with:
+        sarif_file: ${{ steps.run.outputs.sarif-file }}
+        category: rolelock
+
+    - name: Result
+      shell: bash
+      env:
+        ROLELOCK_EXIT: ${{ steps.run.outputs.exit-code }}
+      run: exit "${ROLELOCK_EXIT:-2}"

@@ -1,0 +1,53 @@
+{
+  "name": "rolelock",
+  "version": "0.1.0",
+  "description": "Finds two holes in Supabase apps: signed-in users who can raise their own role, and edge functions that use the secret key with an id from the request.",
+  "type": "module",
+  "bin": {
+    "rolelock": "dist/rolelock.mjs"
+  },
+  "files": [
+    "dist",
+    "docs/CONTRACT.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": "^22.18.0 || >=24.11.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check:dist": "node scripts/check-dist.mjs",
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**\" \"test/**/*.test.mjs\"",
+    "coverage:core": "node --test --experimental-test-coverage --test-coverage-include=\"src/core/**\" --test-coverage-lines=80 \"test/**/*.test.mjs\""
+  },
+  "license": "Apache-2.0",
+  "author": "Priberry",
+  "homepage": "https://github.com/priberry-data/rolelock#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/priberry-data/rolelock.git",
+    "directory": "cli"
+  },
+  "bugs": {
+    "url": "https://github.com/priberry-data/rolelock/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true,
+    "registry": "https://registry.npmjs.org/"
+  },
+  "overrides": {
+    "@babel/types": "8.1.2",
+    "@babel/helper-string-parser": "8.1.2",
+    "@babel/helper-validator-identifier": "8.0.6",
+    "@pgsql/types": "18.0.0"
+  },
+  "devDependencies": {
+    "@babel/parser": "8.1.2",
+    "esbuild": "0.28.2",
+    "libpg-query": "18.2.4",
+    "smol-toml": "1.9.1"
+  }
+}

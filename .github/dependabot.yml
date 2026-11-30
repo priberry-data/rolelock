@@ -1,0 +1,26 @@
+# Dependabot for this repo. GitHub reads this file only at a repo's root.
+# A 14-day cooldown keeps every proposed version at least two weeks old (THREAT-MODEL SR-20).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /cli
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    versioning-strategy: increase
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /cli
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14

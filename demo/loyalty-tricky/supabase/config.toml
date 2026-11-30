@@ -1,0 +1,5 @@
+# Fake demo project for Rolelock: a coffee-shop loyalty app whose grants are made in a loop.
+project_id = "loyalty-tricky-demo"
+
+[api]
+schemas = ["public"]
