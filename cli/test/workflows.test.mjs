@@ -89,7 +89,7 @@ test("publish.yml: OIDC trusted publishing behind the release Environment, pinne
   const order = ["npm ci --ignore-scripts", "npm test", "npm run check:dist", "node scripts/check-pack.mjs", "npm publish --provenance --access public"].map((s) => pub.indexOf(s));
   assert.ok(order.every((i) => i > 0), JSON.stringify(order));
   assert.deepEqual([...order].sort((a, b) => a - b), order, "tests, the dist check and the pack check run before npm publish");
-  assert.ok(jobs.test.includes("npm run check:dist") && /windows-latest/.test(jobs.test) && /macos-latest/.test(jobs.test));
+  assert.ok(jobs.test.includes("npm run check:dist") && /windows-latest/.test(jobs.test) && /macos-15-intel/.test(jobs.test) && !/macos-latest/.test(jobs.test));
   assert.ok(!jobs["dry-run"].includes("npm publish"));
 });
 
@@ -97,7 +97,7 @@ test("both CI copies run the dist check on every OS and audit the bundled parser
   for (const f of files) {
     const text = fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n");
     const testJob = text.slice(text.indexOf("\n  test:\n"), text.indexOf("\n  semgrep:\n"));
-    assert.ok(testJob.includes("os: [ubuntu-latest, macos-latest, macos-15-intel, windows-latest]") && testJob.includes("run: npm run check:dist"), f);
+    assert.ok(testJob.includes("os: [ubuntu-latest, macos-15-intel, windows-latest]") && testJob.includes("run: npm run check:dist"), f);
     assert.ok(!testJob.includes("check:dist\n        if:"), `${f}: the dist check must run on every matrix entry`);
     assert.ok(text.includes("npm audit --audit-level=low") && !text.includes("--omit=dev"), f);
     assert.ok(text.includes("/cli/package-lock.json") && !text.includes("shrinkwrap"), f);
@@ -105,4 +105,19 @@ test("both CI copies run the dist check on every OS and audit the bundled parser
   }
   const mono = files.find((f) => f.endsWith("rolelock-ci.yml"));
   if (mono) assert.ok(fs.readFileSync(mono, "utf8").includes("products/rolelock/.github/workflows/publish.yml"), "zizmor audits publish.yml");
+});
+
+test("Apple-silicon Macs run weekly and on demand, never in a job a push or release waits on", () => {
+  const f = path.join(ROLELOCK, ".github", "workflows", "apple-silicon.yml");
+  const text = fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n");
+  assert.match(text, /\n  schedule:\n/);
+  assert.match(text, /\n  workflow_dispatch:\n/);
+  assert.ok(!/\n  push:|\n  pull_request|\n    tags:/.test(text), "no push, pull_request or tag trigger");
+  assert.match(text, /runs-on: macos-latest/);
+  assert.ok(text.includes("npm test") && text.includes("npm run check:dist"));
+  for (const u of text.matchAll(/uses: (\S+)/g)) assert.match(u[1], /@[0-9a-f]{40}$/, u[1]);
+  for (const w of ["ci.yml", "publish.yml"]) {
+    const t = fs.readFileSync(path.join(ROLELOCK, ".github", "workflows", w), "utf8");
+    assert.ok(!t.includes("macos-latest"), w + " must not wait on an Apple-silicon runner");
+  }
 });

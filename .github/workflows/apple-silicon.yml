@@ -1,0 +1,43 @@
+# The same tests on an Apple-silicon Mac, weekly and on demand.
+#
+# Kept out of ci.yml and publish.yml because GitHub's arm64 Mac runners are often at capacity: a job that is never
+# picked up fails the whole run and would block a push or a release. Intel Macs (macos-15-intel) run in ci.yml on
+# every push. Same rules as ci.yml (SR-19, SR-20): actions pinned to full commit hashes, no caches, least privilege.
+name: Apple-silicon Mac
+
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  test:
+    name: Test (macos-latest, Node ${{ matrix.node }})
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22.18.0", "26"]
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Install (lockfile only, no install scripts)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Tests
+        run: npm test
+      - name: Bundle matches src/ and runs with nothing installed
+        run: npm run check:dist
