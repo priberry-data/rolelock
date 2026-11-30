@@ -53,7 +53,7 @@ finding on `orderId` in `refund-order`, each with a fix prompt. Not BLOCKED: no 
   fails, and filters the update with `.eq("patient_id", auth.user.id)` in the same query. It still uses the secret
   key, but only for a row the caller owns.
 
-**What it is built to show, with both checks on:** NOTHING FOUND, "no hole found in 1 place that could have one",
+**What it is built to show, with both checks on:** NOTHING FOUND, "no hole found in 3 places that could have one" (the edge function and the two `user_roles` columns),
 with the edge function's secret-key call on the review list as cleared (the caller's own id and an owner filter),
 and the guards and revokes the result depends on.
 
