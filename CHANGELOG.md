@@ -35,8 +35,7 @@ from the request without tying it to the caller (check C). No verdict says an ap
   call reached through a name built at run time or `eval`. Changes made in the Supabase dashboard, client code and
   code outside `supabase/` are not visible to it. The full list is in `README.md` ("Known limits") and
   `docs/SECURITY-REVIEW.md` ("Residual risks").
-- **Version.** The package and the engine say 0.1.0, and fix prompts say `npx rolelock@0.1.0`. The package is still
-  `"private": true`.
+- **Version.** The package and the engine say 0.1.0, and fix prompts say `npx rolelock@0.1.0`.
 
 ### Changed
 - Renamed from Rolecall to Rolelock (29 Nov 2026): the npm name `rolecall` is blocked by npm's similar-name rule and
@@ -68,8 +67,8 @@ from the request without tying it to the caller (check C). No verdict says an ap
   fixture and demo against `src/`. The GitHub Action and the demo image run the bundle and install nothing.
   `npm-shrinkwrap.json` is gone (nothing resolves at install); `package-lock.json` pins the dev tools.
 - Release prep (SECURITY-REVIEW SC-4): `repository`, `homepage`, `bugs` and `publishConfig` (provenance) in
-  `cli/package.json`, and a tag-triggered trusted-publishing workflow, `.github/workflows/publish.yml`. Still
-  `"private": true`.
+  `cli/package.json`, and a tag-triggered trusted-publishing workflow, `.github/workflows/publish.yml`. Every
+  version after 0.1.0 is published from that workflow; npm needs a new package's first version published by hand.
 - Hunt round 2 fixes (SECURITY-REVIEW H2-1 to H2-18, 29 Nov 2026). Check B: caller-set `user_metadata` claims,
   owner-rights triggers on tables users write, `current_user`/`session_user` guards, helpers read by their bodies
   instead of their names, `IN (SELECT ...)` pins and `ALTER FUNCTION ... RESET search_path`. Check C: clients from
