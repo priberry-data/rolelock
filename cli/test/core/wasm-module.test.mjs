@@ -61,3 +61,30 @@ test("a precompiled WebAssembly.Module starts the parser with no compiling from 
   assert.deepEqual(module, bytes);
   assert.ok(Object.values(bytes).some((r) => r.findings.length > 0), "the fixtures exercise the parser");
 });
+
+test("a hash passed with a precompiled module is refused, since a module can't be checked against it", () => {
+  const code = `
+    import fs from "node:fs";
+    import path from "node:path";
+    import { createRequire } from "node:module";
+    const bytes = fs.readFileSync(createRequire(path.join(process.cwd(), "x.js")).resolve("libpg-query/wasm/libpg-query.wasm"));
+    const { initParser, WASM_SHA256 } = await import("./src/core/index.mjs");
+    const { parserReady } = await import("./src/core/sql/parse.mjs");
+    const mod = await WebAssembly.compile(bytes);
+    const out = [];
+    for (const expectedSha256 of [WASM_SHA256, "0".repeat(64), null]) {
+      try { await initParser({ wasm: mod, expectedSha256 }); out.push("loaded"); } catch (e) { out.push(e.code); }
+    }
+    out.push(parserReady());
+    await initParser({ wasm: mod });
+    out.push(parserReady());
+    // Once loaded, the same call is still refused rather than passed over.
+    try { await initParser({ wasm: mod, expectedSha256: WASM_SHA256 }); out.push("loaded"); } catch (e) { out.push(e.code); }
+    // Bytes with a hash are checked as before.
+    await initParser({ wasm: bytes, expectedSha256: WASM_SHA256 });
+    out.push("bytes ok");
+    process.stdout.write("\\nRESULT" + JSON.stringify(out));
+  `;
+  const text = execFileSync(process.execPath, ["--input-type=module", "-e", code], { cwd: CLI, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  assert.deepEqual(JSON.parse(text.slice(text.indexOf("\nRESULT") + 7)), ["wasm-hash-uncheckable", "wasm-hash-uncheckable", "wasm-hash-uncheckable", false, true, "wasm-hash-uncheckable", "bytes ok"]);
+});

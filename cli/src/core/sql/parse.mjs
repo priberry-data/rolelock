@@ -36,7 +36,10 @@ export const wasmMatchesPin = (bytes, expectedSha256 = WASM_SHA256) => sha256Hex
 
 const isModule = (w) => typeof WebAssembly !== "undefined" && w instanceof WebAssembly.Module;
 
-export async function initParser({ wasm, expectedSha256 = WASM_SHA256 } = {}) {
+// A precompiled module can't be hashed, so a hash passed with one would check nothing: that is refused, not ignored.
+export async function initParser({ wasm, expectedSha256 } = {}) {
+  if (expectedSha256 !== undefined && isModule(wasm)) throw new ParserLoadError("wasm-hash-uncheckable");
+  expectedSha256 ??= WASM_SHA256;
   if (PARSER.ready) return;
   if (PARSER.loading) return PARSER.loading;
   if (!wasm) throw new ParserLoadError("wasm-missing");

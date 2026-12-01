@@ -3310,7 +3310,9 @@ var ParserLoadError = class extends Error {
 };
 var wasmMatchesPin = (bytes, expectedSha256 = WASM_SHA256) => sha256Hex(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)) === expectedSha256;
 var isModule = (w) => typeof WebAssembly !== "undefined" && w instanceof WebAssembly.Module;
-async function initParser({ wasm, expectedSha256 = WASM_SHA256 } = {}) {
+async function initParser({ wasm, expectedSha256 } = {}) {
+  if (expectedSha256 !== void 0 && isModule(wasm)) throw new ParserLoadError("wasm-hash-uncheckable");
+  expectedSha256 ??= WASM_SHA256;
   if (PARSER.ready) return;
   if (PARSER.loading) return PARSER.loading;
   if (!wasm) throw new ParserLoadError("wasm-missing");
