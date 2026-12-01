@@ -9,7 +9,7 @@
 //       body.tier === "pro" ? 500 : 50) into a privileged column of the caller's own row: NOTHING FOUND with the
 //       call cleared as "caller identity + literal" (a finder miss; the call was listed).
 // Part 2, the coordinator's CLI items: a check B finding's place is a touch point; every review-list row has a file and
-// a line; plain-word review text; version 0.1.0.
+// a line; plain-word review text; version 0.1.1.
 // Part 3, runtime check C3.2 (import-map precedence): three layouts, each with a C hole reachable only through an
 // aliased import, in three alias forms. None may be CLEAR, and the outcome is pinned exactly.
 // Part 4, post-fix waves 3 and 4: more gate shapes (const boolean, ternary return, switch, user-token client, a let
@@ -246,14 +246,14 @@ test("r12 text: review rows read in plain words, and the README quotes the real 
   assert.ok(!/cleared: the id is the caller's own|the value isn't proven: pass/.test(readme));
 });
 
-test("r12 version: 0.1.0 in package.json (published, not private), the engine and the fix prompts", async () => {
+test("r12 version: 0.1.1 in package.json (published, not private), the engine and the fix prompts", async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(HERE, "..", "package.json"), "utf8"));
-  assert.equal(pkg.version, "0.1.0");
+  assert.equal(pkg.version, "0.1.1");
   assert.equal(pkg.private, undefined);
-  assert.equal(VERSION, "0.1.0");
+  assert.equal(VERSION, "0.1.1");
   const r = await both({ "supabase/functions/del/index.ts": fnBody(`const { userId } = await req.json();\n    await supabase.auth.admin.deleteUser(userId);`) });
-  assert.equal(r.version, "0.1.0");
-  assert.ok(r.findings[0].prompt.includes("rolelock@0.1.0"), r.findings[0].prompt);
+  assert.equal(r.version, "0.1.1");
+  assert.ok(r.findings[0].prompt.includes("rolelock@0.1.1"), r.findings[0].prompt);
   assert.ok(!r.findings[0].prompt.includes("0.0.1"));
 });
 

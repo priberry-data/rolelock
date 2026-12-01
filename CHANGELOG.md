@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 (1 December 2026)
 
 - **The parser can start from a precompiled `WebAssembly.Module`.** `initParser({ wasm })` takes the module as well as the bytes, for runtimes that forbid compiling WebAssembly from bytes (Cloudflare Workers compile it when the code is uploaded). A module can't be hashed, so the build that bundles `libpg-query.wasm` checks it against the pinned hash with `wasmMatchesPin(bytes)`; the core now exports that and `WASM_SHA256`. Bytes are still checked when they load, and the command line is unchanged. Passing `expectedSha256` together with a module is refused (`wasm-hash-uncheckable`), since a module can't be checked against it.
 

@@ -12,7 +12,7 @@ docker compose up
 Then open http://127.0.0.1:8088/. Or scan one at a time without Docker:
 
 ```bash
-npx rolelock@0.1.0 demo/clinic-booking
+npx rolelock@0.1.1 demo/clinic-booking
 ```
 
 ## What the report shows

@@ -31920,7 +31920,7 @@ function fillPrompt(template, vars = {}, { version, dir } = {}) {
 }
 
 // src/core/version.mjs
-var VERSION = "0.1.0";
+var VERSION = "0.1.1";
 var TOOL = "rolelock";
 var RESULT_SCHEMA = 1;
 

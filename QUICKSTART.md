@@ -7,13 +7,13 @@ Five minutes, on Mac, Windows or Linux. You need Node 22.18 or later (or Node 24
 Run it from outside your project, pointing at the folder that holds `supabase/`:
 
 ```bash
-npx rolelock@0.1.0 /path/to/your-app
+npx rolelock@0.1.1 /path/to/your-app
 ```
 
 On Windows, the same in PowerShell:
 
 ```powershell
-npx rolelock@0.1.0 C:\path\to\your-app
+npx rolelock@0.1.1 C:\path\to\your-app
 ```
 
 Always type the exact version. Running it from outside the project means a copy installed inside the folder you scan
@@ -40,9 +40,9 @@ then scan again.
 Three made-up apps live in [demo/](demo/README.md). From a clone of this repository:
 
 ```bash
-npx rolelock@0.1.0 demo/clinic-booking
-npx rolelock@0.1.0 demo/clinic-booking-fixed
-npx rolelock@0.1.0 demo/loyalty-tricky
+npx rolelock@0.1.1 demo/clinic-booking
+npx rolelock@0.1.1 demo/clinic-booking-fixed
+npx rolelock@0.1.1 demo/loyalty-tricky
 ```
 
 Or, with Docker, get an HTML report of all three:
@@ -55,7 +55,7 @@ Open http://127.0.0.1:8088/. The page is served on this computer only. Stop it w
 
 ## 4. Use it from your agent or CI
 
-- **MCP:** add `{"command": "npx", "args": ["-y", "rolelock@0.1.0", "mcp"]}` to your agent's MCP
+- **MCP:** add `{"command": "npx", "args": ["-y", "rolelock@0.1.1", "mcp"]}` to your agent's MCP
   servers, started from your project folder. The tool is `rolelock_scan`.
 - **Agent skill:** copy `cli/skill/rolelock/` into your agent's skills folder.
 - **GitHub Action:** see "GitHub Action" in [README.md](README.md). Pin it to a full commit hash.

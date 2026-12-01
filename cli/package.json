@@ -1,6 +1,6 @@
 {
   "name": "rolelock",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Finds two holes in Supabase apps: signed-in users who can raise their own role, and edge functions that use the secret key with an id from the request.",
   "type": "module",
   "bin": {

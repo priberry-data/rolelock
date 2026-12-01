@@ -28,7 +28,7 @@ Rolelock only reads files. It never runs the project's code and sends nothing an
 Pick the first that applies:
 - **The `rolelock_scan` MCP tool is available:** call it with the project folder as `path`.
 - **Rolelock is released on npm** (the user has told you, or its release notes say so): run, from outside the project,
-  `npx -y rolelock@0.1.0 <project folder> --json`. Always use the exact version. Never run `npx rolelock` without one.
+  `npx -y rolelock@0.1.1 <project folder> --json`. Always use the exact version. Never run `npx rolelock` without one.
 - **Otherwise (today):** Rolelock isn't on npm yet, so `npx rolelock` could fetch someone else's package. Ask the
   user where their checkout of the Rolelock source is, then run
   `node <checkout>/cli/bin/rolelock.mjs <project folder> --json`.
@@ -86,7 +86,7 @@ on the live app, the user can run Greenlit on their own app: `npx -y greenlitlab
 
 ## MCP setup (for the user)
 ```json
-{ "mcpServers": { "rolelock": { "command": "npx", "args": ["-y", "rolelock@0.1.0", "mcp"] } } }
+{ "mcpServers": { "rolelock": { "command": "npx", "args": ["-y", "rolelock@0.1.1", "mcp"] } } }
 ```
 Start it from the project folder, or
 from a client that declares workspace roots. It refuses folders outside them, `~`, `..` and symlinked folders.

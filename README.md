@@ -2,7 +2,7 @@
 
 **Can your users raise their own role? Rolelock reads your Supabase project for two holes: users who can raise their own role, and edge functions that act on a user id the request picked.**
 
-> **0.1.0, the first public version.** Checks B and C will keep improving. Each check has an on switch in its rule
+> **Version 0.1.1.** Checks B and C will keep improving. Each check has an on switch in its rule
 > file; a check that is switched off is reported as NOT CHECKED, never CLEAR.
 
 Rolelock reads the `supabase/` folder on your computer: migrations, database functions, edge functions and
@@ -40,7 +40,7 @@ owners and Supabase have been told. Rolelock itself ships with rule names and fi
 ## Run it
 
 ```bash
-npx rolelock@0.1.0 /path/to/your-app
+npx rolelock@0.1.1 /path/to/your-app
 ```
 
 Always pin the exact version, and run it from outside the project you scan, so a copy installed inside that project
@@ -146,7 +146,7 @@ lines, never an agent.
   editor declares), plus `~`, `..`, the disk root, your home folder and symlinked folders.
 
   ```json
-  { "mcpServers": { "rolelock": { "command": "npx", "args": ["-y", "rolelock@0.1.0", "mcp"] } } }
+  { "mcpServers": { "rolelock": { "command": "npx", "args": ["-y", "rolelock@0.1.1", "mcp"] } } }
   ```
 - **Agent skill:** [cli/skill/rolelock/SKILL.md](cli/skill/rolelock/SKILL.md) tells a coding agent how to run Rolelock,
   explain each verdict, and apply the fix prompts without breaking the house rules.

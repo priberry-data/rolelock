@@ -14,7 +14,7 @@
 #           with:
 #             persist-credentials: false   # fine: on a private repo Rolelock then can't fetch the base branch's
 #                                          # ignore file, so it applies no ignore lines (it shows more, never less)
-#         - uses: priberry-data/rolelock/cli@<full commit hash>   # rolelock 0.1.0, once released
+#         - uses: priberry-data/rolelock/cli@<full commit hash>   # rolelock 0.1.1
 #
 # Never run it on pull_request_target. Only push, schedule and workflow_dispatch runs use the checked-out ignore file.
 # Every other event (pull requests, merge queues, a workflow_run started by a pull request, issue_comment, check_suite,

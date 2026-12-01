@@ -13,7 +13,7 @@ rolelock mcp      # stdio MCP server with one read-only tool, rolelock_scan
 ```
 
 ```
-npx rolelock@0.1.0 /path/to/your-app
+npx rolelock@0.1.1 /path/to/your-app
 ```
 
 Always with the exact version, and from outside the project you scan. The package is one file plus the parser's
