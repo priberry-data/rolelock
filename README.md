@@ -150,6 +150,9 @@ lines, never an agent.
   ```
 - **Agent skill:** [cli/skill/rolelock/SKILL.md](cli/skill/rolelock/SKILL.md) tells a coding agent how to run Rolelock,
   explain each verdict, and apply the fix prompts without breaking the house rules.
+- **Claude Code plugin:** `/plugin marketplace add priberry-data/crumplelab`, then `/plugin install rolelock@priberry`.
+  It adds the skill above. The same marketplace has Priberry's other tools and a `priberry` skill that picks the
+  right one for your question.
 - **GitHub Action:** [cli/action.yml](cli/action.yml), on your own runner.
 
 ### GitHub Action
