@@ -1,7 +1,11 @@
 // libpg-query wrapper: the real Postgres 18 grammar compiled to WebAssembly (ARCHITECTURE A.2).
 //
-// - initParser({ wasm }) loads the parser once from bytes the caller supplies, after checking their SHA-256.
-//   The core never reads the disk; src/io/load.mjs reads the bytes (the hosted tier would fetch them).
+// - initParser({ wasm }) loads the parser once from what the caller supplies, and never reads the disk itself
+//   (src/io/load.mjs reads the file for the CLI):
+//   - bytes: their SHA-256 must equal WASM_SHA256 before they load;
+//   - a precompiled WebAssembly.Module, for runtimes that forbid compiling WebAssembly from bytes (Cloudflare Workers
+//     compile it when the code is uploaded). A module can't be hashed, so the build that bundles the .wasm file checks
+//     it first with wasmMatchesPin(bytes) and stops if it doesn't match.
 // - parseSqlFile() parses a whole file; if that fails it splits the file into statements with the parser's own
 //   scanner, parses each, and records every statement that still fails. psql meta-commands are skipped and recorded.
 // - Parser messages echo source text ("syntax error at or near ..."), so they never leave this file: every error
@@ -27,14 +31,22 @@ export class ParserLoadError extends Error {
   }
 }
 
+// The build-time check: whether these bytes are the exact parser Rolelock pins.
+export const wasmMatchesPin = (bytes, expectedSha256 = WASM_SHA256) => sha256Hex(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)) === expectedSha256;
+
+const isModule = (w) => typeof WebAssembly !== "undefined" && w instanceof WebAssembly.Module;
+
 export async function initParser({ wasm, expectedSha256 = WASM_SHA256 } = {}) {
   if (PARSER.ready) return;
   if (PARSER.loading) return PARSER.loading;
   if (!wasm) throw new ParserLoadError("wasm-missing");
-  const bytes = wasm instanceof Uint8Array ? wasm : new Uint8Array(wasm);
-  if (sha256Hex(bytes) !== expectedSha256) throw new ParserLoadError("wasm-hash-mismatch");
+  let source = wasm; // a precompiled module, checked when it was built (wasmMatchesPin)
+  if (!isModule(wasm)) {
+    source = wasm instanceof Uint8Array ? wasm : new Uint8Array(wasm);
+    if (!wasmMatchesPin(source, expectedSha256)) throw new ParserLoadError("wasm-hash-mismatch");
+  }
   PARSER.loading = pg
-    .loadModule({ wasm: bytes })
+    .loadModule({ wasm: source })
     .then(() => {
       PARSER.ready = true;
     })

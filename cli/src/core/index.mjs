@@ -28,7 +28,7 @@ import { CONFIDENCES, SEVERITIES, compareBytes, confRank, findBidi, normalizeTex
 import { RESULT_SCHEMA, TOOL, VERSION } from "./version.mjs";
 
 export { VERSION } from "./version.mjs";
-export { initParser } from "./sql/parse.mjs";
+export { initParser, WASM_SHA256, wasmMatchesPin } from "./sql/parse.mjs";
 
 export const NOT_VISIBLE = Object.freeze([
   "Changes made in the Supabase dashboard, including which schemas are exposed and whether sign-up is on. Check the live app with greenlit --mine for open tables.",

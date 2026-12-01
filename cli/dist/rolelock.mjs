@@ -3308,13 +3308,18 @@ var ParserLoadError = class extends Error {
     this.code = code2;
   }
 };
+var wasmMatchesPin = (bytes, expectedSha256 = WASM_SHA256) => sha256Hex(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)) === expectedSha256;
+var isModule = (w) => typeof WebAssembly !== "undefined" && w instanceof WebAssembly.Module;
 async function initParser({ wasm, expectedSha256 = WASM_SHA256 } = {}) {
   if (PARSER.ready) return;
   if (PARSER.loading) return PARSER.loading;
   if (!wasm) throw new ParserLoadError("wasm-missing");
-  const bytes = wasm instanceof Uint8Array ? wasm : new Uint8Array(wasm);
-  if (sha256Hex(bytes) !== expectedSha256) throw new ParserLoadError("wasm-hash-mismatch");
-  PARSER.loading = pg.loadModule({ wasm: bytes }).then(() => {
+  let source = wasm;
+  if (!isModule(wasm)) {
+    source = wasm instanceof Uint8Array ? wasm : new Uint8Array(wasm);
+    if (!wasmMatchesPin(source, expectedSha256)) throw new ParserLoadError("wasm-hash-mismatch");
+  }
+  PARSER.loading = pg.loadModule({ wasm: source }).then(() => {
     PARSER.ready = true;
   }).catch(() => {
     PARSER.loading = null;
