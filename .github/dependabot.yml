@@ -14,6 +14,12 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+    # One PR for every action: CodeQL's init and analyze must move together (a split bump fails with "all steps
+    # must use the same version"), and the workflow copies must keep pinning the same versions.
+    groups:
+      actions:
+        patterns:
+          - "*"
   - package-ecosystem: docker
     directory: /
     schedule:
