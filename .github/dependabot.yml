@@ -1,15 +1,11 @@
 # Dependabot for this repo. GitHub reads this file only at a repo's root.
 # A 14-day cooldown keeps every proposed version at least two weeks old (THREAT-MODEL SR-20).
+# No npm entry: everything the engine uses is bundled into cli/dist/, and a dependency bump only passes CI
+# with a rebuilt dist/ (npm run build). Dependabot can't rebuild, so each of its npm PRs failed and emailed the
+# founder (7 Dec 2026). Bundled dependencies are reviewed and updated by hand at each release (npm outdated,
+# then npm run build, check:dist and the full suite).
 version: 2
 updates:
-  - package-ecosystem: npm
-    directory: /cli
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 14
-    open-pull-requests-limit: 5
-    versioning-strategy: increase
   - package-ecosystem: github-actions
     directories:
       - /

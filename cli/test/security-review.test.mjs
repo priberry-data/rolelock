@@ -493,7 +493,9 @@ test("SC-6: CI runs weekly, and Dependabot at the monorepo root covers Rolelock 
   for (const f of [mono, path.join(CLI, "..", ".github", "workflows", "ci.yml")]) assert.match(fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n"), /schedule:\n\s+- cron: "17 6 \* \* 1"/, f);
   const dep = fs.readFileSync(path.join(ROOT, ".github", "dependabot.yml"), "utf8");
   for (const d of ["/products/rolelock/cli", "/products/rolelock"]) assert.ok(dep.includes(d), d);
-  assert.equal((dep.match(/default-days: 14/g) ?? []).length, 3);
+  // Actions and the image only: npm deps are bundled, so Dependabot's npm PRs could never pass (7 Dec 2026).
+  assert.equal((dep.match(/default-days: 14/g) ?? []).length, 2);
+  assert.ok(!/package-ecosystem: npm/.test(dep), "no npm entry: bundled deps are updated by hand at release");
 });
 
 test("SC-7: the Dockerfile says to publish the demo port on 127.0.0.1 only", () => {

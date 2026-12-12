@@ -8,10 +8,13 @@
 #   nothing is installed and the image has no node_modules. Build dist/ first if you changed src/ (npm run build).
 # - Runs as the unprivileged `node` user. The app writes nothing, so a read-only root file system works.
 # - npm, npx and yarn are removed from the final image: nothing installs at run time.
+# - Alpine's packages are upgraded at build time, so a fix published after the pinned image (busybox, 7 Dec 2026)
+#   is in the image without waiting for a new Node image.
 
 FROM node:26.13.1-alpine3.23@sha256:39d8c143e60e99ae98f014bebea1e72fc96d3c9bdf9504bc3a27af5c05bfa39f
 ENV NODE_ENV=production
-RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+RUN apk upgrade --no-cache && \
+    rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
            /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 WORKDIR /app
 COPY cli/package.json ./package.json
