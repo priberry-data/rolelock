@@ -226,7 +226,7 @@ Rolelock reads code a generated app plausibly writes. It does not hunt deliberat
 ## The Priberry lineup
 
 Rolelock is one of Priberry's free, open-source tools. Each checks a different thing:
-- **[Launch Blockers](https://github.com/priberry-data/launch-blockers)** (`launch-blockers`): the 18 ways AI-built apps
+- **[Launch Blockers](https://github.com/priberry-data/launch-blockers)** (`launch-blockers`): the 19 ways AI-built apps
   leak their users' data, checked before you deploy, with a deploy guard for your coding agent. Rolelock is planned
   to run inside its guard; that needs a Launch Blockers release.
 - **[Greenlit](https://github.com/priberry-data/greenlitlab)** (`greenlitlab`): grades a deployed app A to F for what a
@@ -236,6 +236,7 @@ Rolelock is one of Priberry's free, open-source tools. Each checks a different t
   its setup for things a repo can make run without asking.
 - **[Tare](https://github.com/priberry-data/tarelab)** (`tarelab`): reads your coding agent's logs and shows where the
   tokens and money went.
+- **[MarkOS](https://markos.priberry.com)**: an AI exec team on your own computer. `git clone https://github.com/priberry-data/markos && cd markos && ./install.sh`
 
 ## Privacy
 
