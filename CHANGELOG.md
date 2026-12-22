@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.2 (unreleased)
+## 0.1.2 (23 December 2026)
 
 - **Fixed: a temporary table could hide a hole in the real one.** Rolelock ignored `TEMP`, so a migration that made a temporary copy with the same name as a real table and then dropped or altered it (`create temp table profiles as select * from public.profiles; drop table profiles;`) changed the real table in Rolelock's picture. A project with a hole could come back CLEAR. Temporary tables and views now have their own namespace, searched first as in Postgres, and are gone when their file ends. If your migrations use `create temp table`, `create temporary table` or `select into temp`, scan again.
 - Temporary tables are no longer reported themselves: they last one session and the API never serves them.
