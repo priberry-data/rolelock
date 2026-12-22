@@ -171,7 +171,14 @@ function checkName(model, ctx, name) {
 // ---------------------------------------------------------------------------------------------------------------
 // Name resolution (names arrive folded by the parser: unquoted lowercase, quoted as written)
 
-function creationSchema(model, ctx, schema) {
+// Temporary relations live in their own schema, which Postgres searches before the search path. They last one session,
+// and the API never serves them. Without this, DROP or ALTER on a temporary copy of a table changed the real one, and
+// a finding on the real one disappeared.
+const TEMP_SCHEMA = "pg_temp";
+const isTemp = (rv) => rv?.relpersistence === "t" || rv?.schemaname === TEMP_SCHEMA;
+
+function creationSchema(model, ctx, schema, rv = null) {
+  if (isTemp(rv)) return TEMP_SCHEMA;
   if (schema) return schema;
   for (const s of ctx.searchPath.path) if (model.schemas.has(s)) return s;
   return "public";
@@ -185,6 +192,8 @@ export function resolveRelation(model, { schema, name }, searchPath = DEFAULT_SE
     return null;
   };
   if (schema) return look(schema);
+  const temp = look(TEMP_SCHEMA);
+  if (temp) return temp;
   for (const s of searchPath) {
     const r = look(s);
     if (r) return r;
@@ -255,6 +264,15 @@ export function applyParsedFile(model, parsed, opts = {}) {
       // A bug or an unexpected tree shape must never silently drop a statement.
       model.unparsed.push({ path: parsed.path, line: stmt.line, col: 1, code: e instanceof RangeError ? "too-deep" : "model-error", kind: "statement" });
     }
+    if (stmt.kind === "TransactionStmt" && stmt.node?.kind === "TRANS_STMT_COMMIT") dropTemp(model, (o) => o.dropOnCommit);
+  }
+  // Each migration file is read as its own session: what it created as TEMP is gone when the file ends.
+  dropTemp(model, () => true);
+}
+
+function dropTemp(model, which) {
+  for (const [kind, map] of [["view", model.views], ["table", model.tables]]) {
+    for (const [key, obj] of [...map]) if (obj.schema === TEMP_SCHEMA && which(obj)) dropRelation(model, { kind, key, obj });
   }
 }
 
@@ -312,15 +330,16 @@ const HANDLERS = {
 
   CreateStmt(model, n, ctx) {
     const rv = rangeVarName(n.relation);
-    const schema = creationSchema(model, ctx, rv.schema);
+    const schema = creationSchema(model, ctx, rv.schema, n.relation);
     const key = tableKey(schema, rv.name);
     checkName(model, ctx, rv.name);
     if (model.tables.has(key) || model.views.has(key)) {
       if (!n.if_not_exists) wouldError(model, ctx, "table-exists", { object: key });
       return;
     }
-    if (!model.schemas.has(schema)) wouldError(model, ctx, "schema-missing", { object: schema });
+    if (!model.schemas.has(schema) && schema !== TEMP_SCHEMA) wouldError(model, ctx, "schema-missing", { object: schema });
     const t = newTable(schema, rv.name, prov(model, ctx), model);
+    if (n.oncommit === "ONCOMMIT_DROP") t.dropOnCommit = true;
     for (const elt of n.tableElts ?? []) {
       if (elt.ColumnDef) addColumn(model, ctx, t, elt.ColumnDef);
       else if (elt.Constraint) addTableConstraint(model, ctx, t, elt.Constraint);
@@ -365,13 +384,14 @@ const HANDLERS = {
   CreateTableAsStmt(model, n, ctx) {
     const rv = rangeVarName(n.into?.rel);
     if (!rv) return unknownEffect(model, ctx, "unsupported-statement", { kind: "CreateTableAsStmt" });
-    const schema = creationSchema(model, ctx, rv.schema);
+    const schema = creationSchema(model, ctx, rv.schema, n.into.rel);
     const key = tableKey(schema, rv.name);
     if (model.tables.has(key) || model.views.has(key)) {
       if (!n.if_not_exists) wouldError(model, ctx, "table-exists", { object: key });
       return;
     }
     const t = newTable(schema, rv.name, prov(model, ctx), model);
+    if (n.into.onCommit === "ONCOMMIT_DROP") t.dropOnCommit = true;
     if (n.objtype === "OBJECT_MATVIEW") t.kind = "matview";
     // The new table's columns, in order (Hunt round 3, H3-6). SELECT * and AS TABLE x (which parses the same way)
     // copy the source's columns and types, as LIKE does, without defaults or checks. A star over a join, an unnamed
@@ -553,7 +573,7 @@ const HANDLERS = {
 
   ViewStmt(model, n, ctx) {
     const rv = rangeVarName(n.view);
-    const schema = creationSchema(model, ctx, rv.schema);
+    const schema = creationSchema(model, ctx, rv.schema, n.view);
     const key = tableKey(schema, rv.name);
     checkName(model, ctx, rv.name);
     if (model.tables.has(key)) return wouldError(model, ctx, "relation-exists", { object: key });

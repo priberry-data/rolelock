@@ -1,7 +1,7 @@
 {
   "name": "rolelock",
   "displayName": "Rolelock",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Checks your Supabase project for two holes: a signed-in user who can raise their own role, admin flag, plan, credits or approval, and an edge function that uses the secret key with an id from the request. A skill for your agent; it reads files only and sends nothing anywhere.",
   "author": {
     "name": "Priberry",

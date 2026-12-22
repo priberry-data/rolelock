@@ -4625,7 +4625,10 @@ function note(model, ctx, code2, detail) {
 function checkName(model, ctx, name) {
   if (name && isMixedScript(name)) model.mixedScript.push({ file: ctx.file, line: ctx.line });
 }
-function creationSchema(model, ctx, schema) {
+var TEMP_SCHEMA = "pg_temp";
+var isTemp = (rv) => rv?.relpersistence === "t" || rv?.schemaname === TEMP_SCHEMA;
+function creationSchema(model, ctx, schema, rv = null) {
+  if (isTemp(rv)) return TEMP_SCHEMA;
   if (schema) return schema;
   for (const s of ctx.searchPath.path) if (model.schemas.has(s)) return s;
   return "public";
@@ -4638,6 +4641,8 @@ function resolveRelation(model, { schema, name }, searchPath = DEFAULT_SEARCH_PA
     return null;
   };
   if (schema) return look(schema);
+  const temp = look(TEMP_SCHEMA);
+  if (temp) return temp;
   for (const s of searchPath) {
     const r = look(s);
     if (r) return r;
@@ -4694,6 +4699,13 @@ function applyParsedFile(model, parsed, opts = {}) {
     } catch (e) {
       model.unparsed.push({ path: parsed.path, line: stmt.line, col: 1, code: e instanceof RangeError ? "too-deep" : "model-error", kind: "statement" });
     }
+    if (stmt.kind === "TransactionStmt" && stmt.node?.kind === "TRANS_STMT_COMMIT") dropTemp(model, (o) => o.dropOnCommit);
+  }
+  dropTemp(model, () => true);
+}
+function dropTemp(model, which) {
+  for (const [kind, map] of [["view", model.views], ["table", model.tables]]) {
+    for (const [key, obj] of [...map]) if (obj.schema === TEMP_SCHEMA && which(obj)) dropRelation(model, { kind, key, obj });
   }
 }
 var CALLS_IN = /* @__PURE__ */ new Set(["InsertStmt", "UpdateStmt", "DeleteStmt", "MergeStmt", "CreateTableAsStmt", "IndexStmt", "TruncateStmt"]);
@@ -4739,15 +4751,16 @@ var HANDLERS = {
   },
   CreateStmt(model, n, ctx) {
     const rv = rangeVarName(n.relation);
-    const schema = creationSchema(model, ctx, rv.schema);
+    const schema = creationSchema(model, ctx, rv.schema, n.relation);
     const key = tableKey(schema, rv.name);
     checkName(model, ctx, rv.name);
     if (model.tables.has(key) || model.views.has(key)) {
       if (!n.if_not_exists) wouldError(model, ctx, "table-exists", { object: key });
       return;
     }
-    if (!model.schemas.has(schema)) wouldError(model, ctx, "schema-missing", { object: schema });
+    if (!model.schemas.has(schema) && schema !== TEMP_SCHEMA) wouldError(model, ctx, "schema-missing", { object: schema });
     const t = newTable(schema, rv.name, prov(model, ctx), model);
+    if (n.oncommit === "ONCOMMIT_DROP") t.dropOnCommit = true;
     for (const elt of n.tableElts ?? []) {
       if (elt.ColumnDef) addColumn(model, ctx, t, elt.ColumnDef);
       else if (elt.Constraint) addTableConstraint(model, ctx, t, elt.Constraint);
@@ -4786,13 +4799,14 @@ var HANDLERS = {
   CreateTableAsStmt(model, n, ctx) {
     const rv = rangeVarName(n.into?.rel);
     if (!rv) return unknownEffect(model, ctx, "unsupported-statement", { kind: "CreateTableAsStmt" });
-    const schema = creationSchema(model, ctx, rv.schema);
+    const schema = creationSchema(model, ctx, rv.schema, n.into.rel);
     const key = tableKey(schema, rv.name);
     if (model.tables.has(key) || model.views.has(key)) {
       if (!n.if_not_exists) wouldError(model, ctx, "table-exists", { object: key });
       return;
     }
     const t = newTable(schema, rv.name, prov(model, ctx), model);
+    if (n.into.onCommit === "ONCOMMIT_DROP") t.dropOnCommit = true;
     if (n.objtype === "OBJECT_MATVIEW") t.kind = "matview";
     const sel = n.query?.SelectStmt;
     const from = sel?.fromClause ?? [];
@@ -4958,7 +4972,7 @@ var HANDLERS = {
   },
   ViewStmt(model, n, ctx) {
     const rv = rangeVarName(n.view);
-    const schema = creationSchema(model, ctx, rv.schema);
+    const schema = creationSchema(model, ctx, rv.schema, n.view);
     const key = tableKey(schema, rv.name);
     checkName(model, ctx, rv.name);
     if (model.tables.has(key)) return wouldError(model, ctx, "relation-exists", { object: key });
@@ -31920,7 +31934,7 @@ function fillPrompt(template, vars = {}, { version, dir } = {}) {
 }
 
 // src/core/version.mjs
-var VERSION = "0.1.1";
+var VERSION = "0.1.2";
 var TOOL = "rolelock";
 var RESULT_SCHEMA = 1;
 
