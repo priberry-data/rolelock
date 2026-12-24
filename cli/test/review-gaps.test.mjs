@@ -30,6 +30,7 @@ test("a role on a table about people is listed; a job title on a testimonial is 
   const open = (t) => `create table public.${t} (id uuid primary key, name text, role text);\nalter table public.${t} enable row level security;\ncreate policy a on public.${t} for all to authenticated using (true) with check (true);\n`;
   assert.deepEqual(reviewed(await analyse({ [M]: open("profiles") })), ["public.profiles.role"]);
   assert.equal((await analyse({ [M]: open("testimonials") })).verdict, "CLEAR");
+  assert.deepEqual(reviewed(await analyse({ [M]: open("orders").replace("role text", "status text, max_items int, balance numeric") })), ["public.orders.balance"], "a status or a limit on ordinary data is left out");
 });
 
 test("SQL in the migrations folder that the CLI would skip is NOT CHECKED, never CLEAR", async () => {

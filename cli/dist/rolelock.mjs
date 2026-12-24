@@ -29505,7 +29505,7 @@ function runInner(model, fns, config, ctx, outcomes = /* @__PURE__ */ new Set())
       }
       const trusted = [...trustReaders(model, idx, t, c, fns, guardTriggers), ...parents.filter((pt) => pt.columns.has(c)).flatMap((pt) => trustReaders(model, idx, pt, c, fns, guardTriggers))];
       if (!trusted.length) {
-        if (cat !== "role" || ABOUT_PEOPLE.test(t.name) || [...t.columns.keys()].some((k) => PERSON_ID.test(k))) unusedButWritable(model, idx, { t, c, col, info, cat, schema }, { fns, signupWrites, definerWrites, ctx, triggerWrites, triggerSets }, notChecked);
+        if (ABOUT_PEOPLE.test(t.name) || (cat === "role" ? [...t.columns.keys()].some((k) => PERSON_ID.test(k)) : !COMMON_NAME.test(c))) unusedButWritable(model, idx, { t, c, col, info, cat, schema }, { fns, signupWrites, definerWrites, ctx, triggerWrites, triggerSets }, notChecked);
         continue;
       }
       const colRef = { table: displayKey(t.key), column: c, impact: cat };
@@ -29535,6 +29535,7 @@ function runInner(model, fns, config, ctx, outcomes = /* @__PURE__ */ new Set())
   return { candidates, cleared, notChecked };
 }
 var ABOUT_PEOPLE = /(^|_)(user|profile|account|member|membership|subscriber|subscription)s?($|_)/i;
+var COMMON_NAME = /^(status|subscription|premium|max_.*|quota.*|plan_.*|.*_(start|end)(_date)?)$/i;
 var PERSON_ID = /^(user_id|owner_id|auth_user_id|profile_id|member_id|account_id|uid|user_uuid)$/i;
 function unusedButWritable(model, idx, { t, c, col, info, cat, schema }, { fns, signupWrites, definerWrites, ctx, triggerWrites, triggerSets }, notChecked) {
   const stub = [{ kind: "edge-function", name: "your app", where: null }];

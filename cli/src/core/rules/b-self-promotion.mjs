@@ -1926,8 +1926,9 @@ function runInner(model, fns, config, ctx, outcomes = new Set()) {
       if (!trusted.length) {
         // Nothing in supabase/ gates on it, so it isn't a finding: the app's own code may, and Rolelock doesn't read that.
         // If users can write it, it goes on the review list (25 Dec 2026: users who can set their own subscriptions.plan
-        // got CLEAR). A role on a table with nobody's id in it is a job title, not a right.
-        if (cat !== "role" || ABOUT_PEOPLE.test(t.name) || [...t.columns.keys()].some((k) => PERSON_ID.test(k))) unusedButWritable(model, idx, { t, c, col, info, cat, schema }, { fns, signupWrites, definerWrites, ctx, triggerWrites, triggerSets }, notChecked);
+        // got CLEAR). A role on a table with nobody's id in it is a job title, and a status,
+        // limit or plan_id away from a table about people is ordinary data.
+        if (ABOUT_PEOPLE.test(t.name) || (cat === "role" ? [...t.columns.keys()].some((k) => PERSON_ID.test(k)) : !COMMON_NAME.test(c))) unusedButWritable(model, idx, { t, c, col, info, cat, schema }, { fns, signupWrites, definerWrites, ctx, triggerWrites, triggerSets }, notChecked);
         continue;
       }
       const colRef = { table: displayKey(t.key), column: c, impact: cat };
@@ -1963,6 +1964,7 @@ function runInner(model, fns, config, ctx, outcomes = new Set()) {
 }
 
 const ABOUT_PEOPLE = /(^|_)(user|profile|account|member|membership|subscriber|subscription)s?($|_)/i;
+const COMMON_NAME = /^(status|subscription|premium|max_.*|quota.*|plan_.*|.*_(start|end)(_date)?)$/i;
 const PERSON_ID = /^(user_id|owner_id|auth_user_id|profile_id|member_id|account_id|uid|user_uuid)$/i;
 function unusedButWritable(model, idx, { t, c, col, info, cat, schema }, { fns, signupWrites, definerWrites, ctx, triggerWrites, triggerSets }, notChecked) {
   const stub = [{ kind: "edge-function", name: "your app", where: null }];
