@@ -24828,7 +24828,7 @@ function analyzeFunction(project, fnName, files, config) {
           const a = n.arguments.length ? args()[0] : [];
           const fromHeader2 = a.some((v) => v.k === "authHeader") || !n.arguments.length && f.client?.userAuthHeader;
           const unverified = f.m === "getUser" && n.arguments.length && !a.some((v) => v.k === "authHeader");
-          const id3 = identityFor(n, { kind: f.m, fromAuthHeader: !!fromHeader2, argUnknown: !!unverified, client: f.client });
+          const id3 = identityFor(n, { kind: f.m, fromAuthHeader: !!fromHeader2, argUnknown: !!unverified, client: f.client, ownToken: n.arguments.length > 0 });
           return [T("authResult", { identity: id3 })];
         }
         return [UNKNOWN];
@@ -25019,6 +25019,7 @@ function analyzeFunction(project, fnName, files, config) {
   };
   const classifyClient = (node, keyVals, optsNode, env, depth) => {
     let info = { kind: "supabase-js", ...keyFrom(keyVals) };
+    let reading = "other";
     if (optsNode) {
       const o = evaluate(optsNode, env, depth + 1).find((v) => v.k === "obj");
       const g = o?.props.get("global");
@@ -25027,23 +25028,27 @@ function analyzeFunction(project, fnName, files, config) {
       const hv = h ? evaluate(h.node, h.env, depth + 1).find((v) => v.k === "obj") : null;
       const hk = headerKey(hv, depth);
       if (hk.userAuth) info.userAuthHeader = true;
+      reading = hk.userAuth ? "header" : hk.unbound ? null : "other";
       if (hk.secret) info = { ...info, privilege: "secret", keySource: hk.secret.keySource };
       else if (hk.unknown && info.privilege === "public") info = { ...info, privilege: "unknown", keySource: hk.unknown.keySource };
     }
     if (optsNode && info.privilege !== "secret" && secretInside(optsNode, env)) escape(node);
     if (info.privilege === "public" && info.userAuthHeader) info.privilege = "user";
     const c = clientValue(node, info);
+    if (reading) (c.client.authReadings ??= /* @__PURE__ */ new Set()).add(reading);
     if (info.privilege === "secret" || info.privilege === "unknown") FA.touchesPrivileged = true;
     return c;
   };
   const headerKey = (hv, depth) => {
-    const out = { userAuth: false, secret: null, unknown: null, pub: null };
+    const out = { userAuth: false, unbound: false, secret: null, unknown: null, pub: null };
     for (const name of ["apikey", "Authorization", "authorization"]) {
       const p = hv?.props.get(name);
       if (!p) continue;
       const vals = evaluate(p.node, p.env, depth + 1);
-      const rebuilt = (v) => v.k === "str" && v.parts.some((x) => x.k === "authHeader") && v.parts.every((x) => x.k === "authHeader" || x.k === "lit");
+      const rebuilt = (v) => v.k === "str" && v.parts.some((x) => x.k === "authHeader") && v.parts.every((x) => x.k === "authHeader" || x.k === "lit" || x.k === "clean");
       if (vals.some((v) => v.k === "authHeader" || rebuilt(v))) out.userAuth = true;
+      const leaves = vals.flatMap((v) => v.k === "str" ? v.parts : [v]);
+      if (!out.userAuth && leaves.some((v) => v.k === "param") && leaves.every((v) => v.k === "param" || v.k === "lit" || v.k === "clean")) out.unbound = true;
       for (const v of vals.flatMap((x) => x.k === "str" ? x.parts : [x])) {
         if (v.k === "env") {
           const c = classifyEnv(v.name);
@@ -30784,13 +30789,17 @@ function callerAccess(fa, pos) {
   if (trusted) return { who: "signed-in", why: `The caller's user is fetched from the Authorization header before this call, but this value is never tied to them. ${SIGNUP_NOTE}`, gaps, signedIn: true };
   for (const i of fa.identities) {
     if (i.kind === "wrapper-user") continue;
-    if (!i.fromAuthHeader || i.argUnknown) gaps.push("A user is fetched, but not from the request's Authorization header, so it doesn't prove who is calling.");
+    if (!fromHeader(i)) gaps.push("A user is fetched, but not from the request's Authorization header, so it doesn't prove who is calling.");
     else if (!i.failsClosed) gaps.push("A user is fetched, but a missing user doesn't stop the request.");
     else gaps.push("A user is fetched, but that check doesn't come before this call on every path.");
   }
   return off ? { who: "anyone", why: `${offWhy}, and no user check comes before this call.`, gaps: uniq2(gaps) } : { who: "public-key", why: `${keyWhy}. No user check comes before this call.`, gaps: uniq2(gaps) };
 }
-var fromHeader = (i) => !!i && i.fromAuthHeader === true && !i.argUnknown;
+var fromHeader = (i) => {
+  if (!i || i.argUnknown) return false;
+  const readings = i.ownToken === false ? i.client?.authReadings : null;
+  return readings?.size ? readings.size === 1 && readings.has("header") : i.fromAuthHeader === true;
+};
 var basicTrust = (i) => fromHeader(i) && i.failsClosed === true;
 function callerStopsWithoutUser(fa, i, pos) {
   if (!fromHeader(i) || i.kind === "wrapper-user") return false;
@@ -32380,10 +32389,10 @@ async function scanInner(inputFiles, options) {
     }
     checkLedger(project, views, viewDisp, viewOwned, notChecked, ledgerAll, tsLedger);
     const projectRows = projectTouchRows(project, views, viewDisp, viewOwned, tsLedger, fns);
-    const byPlace = /* @__PURE__ */ new Map();
-    for (const r of projectRows) if (r.file && r.line) byPlace.set(`${r.file}|${r.line}`, r);
+    const byPlace2 = /* @__PURE__ */ new Map();
+    for (const r of projectRows) if (r.file && r.line) byPlace2.set(`${r.file}|${r.line}`, r);
     for (const [k, r] of bFindingRows) {
-      const at = byPlace.get(k);
+      const at = byPlace2.get(k);
       if (at) {
         if (at.disposition !== "finding") {
           const was = at.disposition;
@@ -32501,16 +32510,16 @@ function projectTouchRows(project, views, viewDisp, viewOwned, tsLedger, fns) {
 function splitNotChecked(notChecked, rows) {
   const unread = [];
   const at = (f, l) => `${f}\0${l}`;
-  const byPlace = /* @__PURE__ */ new Map();
+  const byPlace2 = /* @__PURE__ */ new Map();
   for (const r of rows) {
-    for (const k of [at(r.file, r.line), r.dispFile ? at(r.dispFile, r.dispLine) : null]) if (k && !byPlace.has(k)) byPlace.set(k, r);
+    for (const k of [at(r.file, r.line), r.dispFile ? at(r.dispFile, r.dispLine) : null]) if (k && !byPlace2.has(k)) byPlace2.set(k, r);
   }
   for (const n of notChecked) {
     if (readClass(n) !== "unproven" || !n.file) {
       unread.push(n);
       continue;
     }
-    const row = byPlace.get(at(n.file, n.line));
+    const row = byPlace2.get(at(n.file, n.line));
     const edge = n.cause === "edge-function-partial";
     const cause = edge ? String(n.detail ?? "edge-function-partial") : n.cause;
     const reason = edge ? null : n.detail ?? null;
@@ -32528,7 +32537,7 @@ function splitNotChecked(notChecked, rows) {
     }
     const r = { kind: "review", ledgerKind: null, file: n.file, line: n.line ?? null, detail: capName(n.name ? `${n.name}` : null), project: null, disposition, cause, reason };
     rows.push(r);
-    byPlace.set(at(n.file, n.line), r);
+    byPlace2.set(at(n.file, n.line), r);
   }
   return unread;
 }
@@ -32870,6 +32879,18 @@ function loadParserWasm() {
 // src/io/output.mjs
 var plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 var MAX_PROMPTS = 10;
+var MAX_FIELDS = 8;
+var MAX_IDS = 3;
+function byPlace(findings) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const f of findings) {
+    const key = f.check === "c" && f.where ? JSON.stringify([f.shape, f.where, f.title, f.severity, f.confidence, f.caller, f.gaps, f.assumptions, f.fix, f.project, f.folder, f.seenIn]) : f.id;
+    if (groups.has(key)) groups.get(key).push(f);
+    else groups.set(key, [f]);
+  }
+  return [...groups.values()];
+}
+var firstFew = (items, max) => `${items.slice(0, max).join(", ")}${items.length > max ? ` and ${items.length - max} more (see --json)` : ""}`;
 var IGNORE_FILE_WHY = {
   "not-utf8": "it isn't UTF-8 (or UTF-16 with a byte-order mark) text. Save it as UTF-8",
   symlink: "it is a symlink, which Rolelock never follows",
@@ -33058,24 +33079,30 @@ function render(result, { color = false } = {}) {
   const c = (code2, s) => color ? `\x1B[${code2}m${s}\x1B[0m` : s;
   const head = { BLOCKED: c("1;31", r.headline), "NOT CHECKED": c("1;33", r.headline), FINDINGS: c("1;33", r.headline), "NOTHING FOUND": c("1;36", r.headline), CLEAR: c("1;32", r.headline) }[r.verdict] ?? r.headline;
   const L = [`rolelock ${r.version} \xB7 ${head}`, ""];
-  const list = (fs6, label) => {
-    if (!fs6.length) return;
-    L.push(label);
-    fs6.forEach((f, i) => {
+  const list = (all) => {
+    if (!all.length) return;
+    const fs6 = byPlace(all);
+    L.push(`${plural(all.length, "finding")}${fs6.length < all.length ? ` in ${plural(fs6.length, "place")}` : ""}:`);
+    fs6.forEach((same, i) => {
+      const f = same[0];
       L.push("", `${i + 1}. ${f.title}  [${f.severity}, ${f.confidence}]`);
       if (f.where) L.push(`   ${f.where}`);
       if (f.folder && f.folder !== "migrations") L.push(`   Seen in: ${f.seenIn.join(", ")}`);
       if (f.why) L.push(`   ${f.why}`);
       if (f.caller?.who) L.push(`   Who can call it: ${f.caller.who}${f.caller.why ? ` (${f.caller.why})` : ""}`);
+      if (same.length > 1) {
+        const others = [...new Set(same.slice(1).map((x) => x.field ?? "a value with no name"))];
+        L.push(`   The same goes for ${plural(same.length - 1, "more request value")} at this line, such as ${others.slice(0, MAX_FIELDS).join(", ")}${same.length - 1 > MAX_FIELDS ? " (all in --json)" : ""}.`);
+      }
       for (const g of f.gaps ?? []) L.push(`   Gap: ${g}`);
       for (const a of f.assumptions ?? []) L.push(`   Assumes: ${a}`);
       if (i < MAX_PROMPTS && f.prompt) L.push("   Fix prompt for your coding agent:", `   ${c("2", f.prompt)}`);
-      L.push(`   id: ${f.id}`);
+      L.push(same.length > 1 ? `   ids: ${firstFew(same.map((x) => x.id), MAX_IDS)}` : `   id: ${f.id}`);
     });
     if (fs6.length > MAX_PROMPTS) L.push("", `Fix prompts for the other ${fs6.length - MAX_PROMPTS} are in --json.`);
     L.push("");
   };
-  list(r.findings, r.findings.length ? `${plural(r.findings.length, "finding")}:` : "");
+  list(r.findings);
   if (r.notChecked.length) {
     L.push("Not checked (part of the project couldn't be read):");
     for (const n of r.notChecked.slice(0, 30)) {

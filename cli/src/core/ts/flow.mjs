@@ -2135,7 +2135,7 @@ export function analyzeFunction(project, fnName, files, config) {
           const a = n.arguments.length ? args()[0] : [];
           const fromHeader = a.some((v) => v.k === "authHeader") || (!n.arguments.length && f.client?.userAuthHeader);
           const unverified = f.m === "getUser" && n.arguments.length && !a.some((v) => v.k === "authHeader");
-          const id = identityFor(n, { kind: f.m, fromAuthHeader: !!fromHeader, argUnknown: !!unverified, client: f.client });
+          const id = identityFor(n, { kind: f.m, fromAuthHeader: !!fromHeader, argUnknown: !!unverified, client: f.client, ownToken: n.arguments.length > 0 });
           return [T("authResult", { identity: id })];
         }
         return [UNKNOWN];
@@ -2353,6 +2353,7 @@ export function analyzeFunction(project, fnName, files, config) {
 
   const classifyClient = (node, keyVals, optsNode, env, depth) => {
     let info = { kind: "supabase-js", ...keyFrom(keyVals) };
+    let reading = "other";
     // createClient(url, anonKey, { global: { headers: { Authorization: req.headers.get('Authorization') } } })
     if (optsNode) {
       const o = evaluate(optsNode, env, depth + 1).find((v) => v.k === "obj");
@@ -2362,6 +2363,7 @@ export function analyzeFunction(project, fnName, files, config) {
       const hv = h ? evaluate(h.node, h.env, depth + 1).find((v) => v.k === "obj") : null;
       const hk = headerKey(hv, depth);
       if (hk.userAuth) info.userAuthHeader = true;
+      reading = hk.userAuth ? "header" : hk.unbound ? null : "other";
       // The secret key handed over in a header (Authorization: Bearer <secret key>) runs every request as
       // service_role, whatever key the client was made with; an env value we can't name makes the key unknown (H3-10).
       if (hk.secret) info = { ...info, privilege: "secret", keySource: hk.secret.keySource };
@@ -2372,6 +2374,9 @@ export function analyzeFunction(project, fnName, files, config) {
     if (optsNode && info.privilege !== "secret" && secretInside(optsNode, env)) escape(node);
     if (info.privilege === "public" && info.userAuthHeader) info.privilege = "user";
     const c = clientValue(node, info);
+    // A client made in a helper is read once per call site. Its getUser() proves the caller only when every site
+    // that could be read hands it the caller's own header (25 Dec 2026).
+    if (reading) (c.client.authReadings ??= new Set()).add(reading);
     if (info.privilege === "secret" || info.privilege === "unknown") FA.touchesPrivileged = true;
     return c;
   };
@@ -2380,14 +2385,18 @@ export function analyzeFunction(project, fnName, files, config) {
   // Authorization header on, { secret } when a value is the secret key, { unknown } when it is an env value we can't
   // name, { pub } when it is the public key (H3-10).
   const headerKey = (hv, depth) => {
-    const out = { userAuth: false, secret: null, unknown: null, pub: null };
+    const out = { userAuth: false, unbound: false, secret: null, unknown: null, pub: null };
     for (const name of ["apikey", "Authorization", "authorization"]) {
       const p = hv?.props.get(name);
       if (!p) continue;
       const vals = evaluate(p.node, p.env, depth + 1);
-      // `Bearer ${token}` and "Bearer " + token: the caller's token with fixed text around it, and nothing else mixed in.
-      const rebuilt = (v) => v.k === "str" && v.parts.some((x) => x.k === "authHeader") && v.parts.every((x) => x.k === "authHeader" || x.k === "lit");
+      // `Bearer ${token}` and "Bearer " + token: the caller's token with fixed text around it (or instead of it, as in
+      // h ?? ""), and nothing else mixed in.
+      const rebuilt = (v) => v.k === "str" && v.parts.some((x) => x.k === "authHeader") && v.parts.every((x) => x.k === "authHeader" || x.k === "lit" || x.k === "clean");
       if (vals.some((v) => v.k === "authHeader" || rebuilt(v))) out.userAuth = true;
+      // Inside a helper read on its own, the header is still the helper's parameter: no reading yet.
+      const leaves = vals.flatMap((v) => (v.k === "str" ? v.parts : [v]));
+      if (!out.userAuth && leaves.some((v) => v.k === "param") && leaves.every((v) => v.k === "param" || v.k === "lit" || v.k === "clean")) out.unbound = true;
       for (const v of vals.flatMap((x) => (x.k === "str" ? x.parts : [x]))) {
         if (v.k === "env") {
           const c = classifyEnv(v.name);

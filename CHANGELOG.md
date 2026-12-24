@@ -10,6 +10,16 @@ ordinary signed-up user, on a throwaway Postgres built from the SQL of about 220
   doesn't read that, so it isn't a finding.
 - SQL in the migrations folder with no file the Supabase CLI would apply (names without a timestamp) is NOT CHECKED. It
   was CLEAR, though none of it had been read.
+- The sign-in header itself used as somebody's id (`.eq("user_id", header.replace("Bearer ", ""))`) no longer counts as
+  the caller's id: nobody checked it. That place is now listed as unproven.
+
+Fewer wrong findings, and a report you can read:
+
+- Check C now follows the caller's token through `header.split(" ")[1]`, `header.match(...)?.[1]`, `Bearer ${token}` put
+  back together for a new client, a fallback such as `header ?? ""`, and sign-in helpers that return `user?.id ?? null`
+  or `{ user, error }`. These correct checks were reported as "no user check".
+- A secret-key call that takes many request values prints once, with the other values and their ids counted. One real
+  app had 321 entries for one line. `--json` and SARIF still list every finding, and every id is unchanged.
 
 ## 0.1.2 (23 December 2026)
 

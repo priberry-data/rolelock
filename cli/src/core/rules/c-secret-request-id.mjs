@@ -524,7 +524,7 @@ function callerAccess(fa, pos) {
   if (trusted) return { who: "signed-in", why: `The caller's user is fetched from the Authorization header before this call, but this value is never tied to them. ${SIGNUP_NOTE}`, gaps, signedIn: true };
   for (const i of fa.identities) {
     if (i.kind === "wrapper-user") continue;
-    if (!i.fromAuthHeader || i.argUnknown) gaps.push("A user is fetched, but not from the request's Authorization header, so it doesn't prove who is calling.");
+    if (!fromHeader(i)) gaps.push("A user is fetched, but not from the request's Authorization header, so it doesn't prove who is calling.");
     else if (!i.failsClosed) gaps.push("A user is fetched, but a missing user doesn't stop the request.");
     else gaps.push("A user is fetched, but that check doesn't come before this call on every path.");
   }
@@ -533,7 +533,12 @@ function callerAccess(fa, pos) {
     : { who: "public-key", why: `${keyWhy}. No user check comes before this call.`, gaps: uniq(gaps) };
 }
 
-const fromHeader = (i) => !!i && i.fromAuthHeader === true && !i.argUnknown;
+// getUser() without a token uses its client's header: what every reading of that client found decides.
+const fromHeader = (i) => {
+  if (!i || i.argUnknown) return false;
+  const readings = i.ownToken === false ? i.client?.authReadings : null;
+  return readings?.size ? readings.size === 1 && readings.has("header") : i.fromAuthHeader === true;
+};
 const basicTrust = (i) => fromHeader(i) && i.failsClosed === true;
 
 // The code that calls a helper stops when the helper gives no user back, whatever the helper's shape (25 Dec 2026):

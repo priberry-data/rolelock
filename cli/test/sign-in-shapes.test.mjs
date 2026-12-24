@@ -24,7 +24,14 @@ const getUser = (token) => `const { data: { user }, error } = await admin.auth.g
 const rebuilt = (value) => `const c = createClient(URL_, ANON, { global: { headers: { Authorization: ${value} } } }); const { data: { user }, error } = await c.auth.getUser();`;
 const helper = (before, end) => `async function who(req: Request) { ${HEAD}${before} ${getUser('h.replace("Bearer ", "")')} ${end} }`;
 
+// A helper that makes its own client from what it is given.
+const viaClient = (param, value, before = "") => `async function who(${param}) { ${before} const c = createClient(URL_, ANON, { global: { headers: { Authorization: ${value} } } }); const { data: { user } } = await c.auth.getUser(); return user?.id ?? null; }`;
+const JWT = 'const jwt = req.headers.get("authorization")?.replace(/^Bearer\\s+/i, "").trim(); if (!jwt) return null;';
+
 const GOOD = {
+  "a fallback to an empty header": app(`const t = (req.headers.get("Authorization") ?? "").replace("Bearer ", ""); ${rebuilt("`Bearer ${t}`")} ${STOP} ${use("user.id")}`),
+  "a helper that makes its own client from the request": app(`const uid = await who(req); if (!uid) ${NO} ${use("uid")}`, viaClient("req: Request", "`Bearer ${jwt}`", JWT)),
+  "a helper that is handed the header": app(`${HEAD}${NO} const uid = await who(h); if (!uid) ${NO} ${use("uid")}`, viaClient("header: string", "header")),
   "split(' ')[1]": app(`${HEAD}${NO} const t = h.split(" ")[1]; ${getUser("t")} ${STOP} ${use("user.id")}`),
   "const [, t] = split(' ')": app(`${HEAD}${NO} const [, t] = h.split(" "); ${getUser("t")} ${STOP} ${use("user.id")}`),
   "match(...)?.[1]": app(`${HEAD}${NO} const t = h.match(/^Bearer (.+)$/)?.[1]; ${getUser("t")} ${STOP} ${use("user.id")}`),
@@ -34,7 +41,12 @@ const GOOD = {
   "a helper that returns error ? null : user": app(`const user = await who(req); if (!user) ${NO} ${use("user.id")}`, helper("return null;", "return error ? null : user;")),
   "a helper that returns { user, error }": app(`const { user, error } = await who(req); if (error || !user) ${NO} ${use("user.id")}`, helper('return { user: null, error: "no" };', 'if (error || !user) return { user: null, error: "no" }; return { user, error: null };')),
 };
+const twice = (first, second) => app(`const b = await req.clone().json(); const h = req.headers.get("Authorization")!; const one = await who(${first}); const uid = await who(${second}); if (!one || !uid) ${NO} ${use("uid")}`, viaClient("token: string", "`Bearer ${token}`"));
 const BAD = {
+  "a helper handed the header first and the body's token second": twice("h", "b.token"),
+  "a helper handed the body's token first and the header second": app(`const b = await req.clone().json(); const h = req.headers.get("Authorization")!; const uid = await who(b.token); const two = await who(h); if (!two || !uid) ${NO} ${use("uid")}`, viaClient("token: string", "`Bearer ${token}`")),
+  "a helper that is handed the body's token": app(`const b = await req.clone().json(); const uid = await who(b.token); if (!uid) ${NO} ${use("uid")}`, viaClient("token: string", "`Bearer ${token}`")),
+  "a helper's client with no header at all": app(`const uid = await who(req); if (!uid) ${NO} ${use("uid")}`, "async function who(req: Request) { const c = createClient(URL_, ANON); const { data: { user } } = await c.auth.getUser(); return user?.id ?? null; }"),
   "split, but a missing user doesn't stop it": app(`${HEAD}${NO} const t = h.split(" ")[1]; const { data } = await admin.auth.getUser(t); const { id } = await req.json(); await admin.from("orders").delete().eq("id", id);`),
   "the token is only decoded, never checked": app(`${HEAD}${NO} const t = h.split(" ")[1]; const user = JSON.parse(atob(t.split(".")[1])); ${use("user.sub")}`),
   "the header is there, and that is all": app(`${HEAD}${NO} const t = h.split(" ")[1]; if (!t) ${NO} const { id } = await req.json(); await admin.from("orders").delete().eq("id", id);`),

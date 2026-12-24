@@ -252,7 +252,7 @@ for (const [key, eff] of model.derived.fnEffects) {
 | `handlers` | `[{ kind: 'deno'\|'std'\|'wrapper'\|'hono'\|'oak', node, where, authMode }]` |
 | `clients` | `[{ id, kind: 'supabase-js'\|'postgres'\|'raw-fetch'\|'wrapper', privilege: 'secret'\|'unknown'\|'public'\|'user', keySource, userAuthHeader, where }]`. `keySource` is `{ kind: 'env', name }`, `literal-secret`, `literal-service-role-jwt`, `literal-public`, `wrapper` or `unknown`. The key itself is never stored |
 | `calls` | every client call (section 5.1) |
-| `identities` | `[{ kind: 'getUser'\|'getClaims'\|'wrapper-user', fromAuthHeader, argUnknown, failsClosed, guard, bindings: { names } }]` |
+| `identities` | `[{ kind: 'getUser'\|'getClaims'\|'wrapper-user', fromAuthHeader, argUnknown, ownToken (called with a token argument), client.authReadings (what each reading of its client's header found: header or other), failsClosed, guard, bindings: { names } }]` |
 | `verifications` | `[{ kind: 'webhook'\|'jwt-verify', failsClosed, where }]` (Stripe `constructEvent(Async)`, svix `verify`, jose `jwtVerify`) |
 | `touchesPrivileged` | any secret or unknown-privilege client |
 | `partial` | reading limits that matter (privileged functions only). The engine already makes these NOT CHECKED. A rule that hits a limit in one function pushes it here (reason, file, line) instead of throwing; the engine reports entries added during the rules too |

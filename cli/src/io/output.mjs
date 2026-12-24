@@ -4,6 +4,24 @@ import { deepStrip } from "../core/util.mjs";
 
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const MAX_PROMPTS = 10;
+const MAX_FIELDS = 8;
+const MAX_IDS = 3;
+
+// One secret-key call can take many request values, and each is a finding with an id of its own. They share one cause
+// and one fix, so the report prints the call once and names the other values (25 Dec 2026: a real app had 321 entries
+// for one line). Only entries that say the same thing apart from the value are joined; --json and SARIF list each one.
+// Check B's columns stay separate: each column needs its own fix.
+function byPlace(findings) {
+  const groups = new Map();
+  for (const f of findings) {
+    const key = f.check === "c" && f.where ? JSON.stringify([f.shape, f.where, f.title, f.severity, f.confidence, f.caller, f.gaps, f.assumptions, f.fix, f.project, f.folder, f.seenIn]) : f.id;
+    if (groups.has(key)) groups.get(key).push(f);
+    else groups.set(key, [f]);
+  }
+  return [...groups.values()];
+}
+
+const firstFew = (items, max) => `${items.slice(0, max).join(", ")}${items.length > max ? ` and ${items.length - max} more (see --json)` : ""}`;
 // Why .launch-blockers-ignore wasn't read (the walker's skip reasons).
 const IGNORE_FILE_WHY = {
   "not-utf8": "it isn't UTF-8 (or UTF-16 with a byte-order mark) text. Save it as UTF-8",
@@ -207,24 +225,30 @@ export function render(result, { color = false } = {}) {
   const c = (code, s) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);
   const head = { BLOCKED: c("1;31", r.headline), "NOT CHECKED": c("1;33", r.headline), FINDINGS: c("1;33", r.headline), "NOTHING FOUND": c("1;36", r.headline), CLEAR: c("1;32", r.headline) }[r.verdict] ?? r.headline;
   const L = [`rolelock ${r.version} · ${head}`, ""];
-  const list = (fs, label) => {
-    if (!fs.length) return;
-    L.push(label);
-    fs.forEach((f, i) => {
+  const list = (all) => {
+    if (!all.length) return;
+    const fs = byPlace(all);
+    L.push(`${plural(all.length, "finding")}${fs.length < all.length ? ` in ${plural(fs.length, "place")}` : ""}:`);
+    fs.forEach((same, i) => {
+      const f = same[0];
       L.push("", `${i + 1}. ${f.title}  [${f.severity}, ${f.confidence}]`);
       if (f.where) L.push(`   ${f.where}`);
       if (f.folder && f.folder !== "migrations") L.push(`   Seen in: ${f.seenIn.join(", ")}`);
       if (f.why) L.push(`   ${f.why}`);
       if (f.caller?.who) L.push(`   Who can call it: ${f.caller.who}${f.caller.why ? ` (${f.caller.why})` : ""}`);
+      if (same.length > 1) {
+        const others = [...new Set(same.slice(1).map((x) => x.field ?? "a value with no name"))];
+        L.push(`   The same goes for ${plural(same.length - 1, "more request value")} at this line, such as ${others.slice(0, MAX_FIELDS).join(", ")}${same.length - 1 > MAX_FIELDS ? " (all in --json)" : ""}.`);
+      }
       for (const g of f.gaps ?? []) L.push(`   Gap: ${g}`);
       for (const a of f.assumptions ?? []) L.push(`   Assumes: ${a}`);
       if (i < MAX_PROMPTS && f.prompt) L.push("   Fix prompt for your coding agent:", `   ${c("2", f.prompt)}`);
-      L.push(`   id: ${f.id}`);
+      L.push(same.length > 1 ? `   ids: ${firstFew(same.map((x) => x.id), MAX_IDS)}` : `   id: ${f.id}`);
     });
     if (fs.length > MAX_PROMPTS) L.push("", `Fix prompts for the other ${fs.length - MAX_PROMPTS} are in --json.`);
     L.push("");
   };
-  list(r.findings, r.findings.length ? `${plural(r.findings.length, "finding")}:` : "");
+  list(r.findings);
   if (r.notChecked.length) {
     L.push("Not checked (part of the project couldn't be read):");
     for (const n of r.notChecked.slice(0, 30)) {
