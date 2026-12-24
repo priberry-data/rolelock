@@ -1029,6 +1029,30 @@ export function analyzeFunction(project, fnName, files, config) {
     const vals = evaluate(node, env, depth + 1);
     return vals.length === 1 && vals[0].k === "lit" && !vals[0].synth && (typeof vals[0].value === "string" || typeof vals[0].value === "number") ? String(vals[0].value) : null;
   }
+  // What a module's lookups search for, found in one walk and kept in reading order: plain calls (f(x)), method calls
+  // (a.f(x)) and identifiers by name. Walking the whole program again for each helper and each binding made a function
+  // folder of 850 KB take over a minute (25 Dec 2026). Only the tree is kept: what a name or a value is, is still read
+  // on every lookup, in the same order.
+  const moduleIndexes = new Map();
+  const indexOf = (mod) => {
+    let e = moduleIndexes.get(mod);
+    if (!e) {
+      e = { plain: [], methods: [], names: new Map(), complete: true };
+      e.complete = walkNodes(mod.ast.program, (x) => {
+        if (x.type === "Identifier") {
+          const list = e.names.get(x.name);
+          if (list) list.push(x);
+          else e.names.set(x.name, [x]);
+        } else if (isCall(x)) {
+          const c = unwrap(x.callee);
+          if (c.type === "Identifier") e.plain.push(x);
+          else if (isMember(c)) e.methods.push(x);
+        }
+      });
+      moduleIndexes.set(mod, e);
+    }
+    return e;
+  };
   // Calls that change the value a binding holds in place: list.push(x), list.splice(...), set.add(x), map.set(k, v).
   const MUTATORS = new Set(["push", "unshift", "splice", "fill", "copyWithin", "set", "add", "append"]);
   const ARRAY_ADDERS = new Set(["push", "unshift", "splice"]);
@@ -1039,14 +1063,13 @@ export function analyzeFunction(project, fnName, files, config) {
     mutationCache.set(b, out);
     const mod = b.id ? modOfNode.get(b.id) : b.declNode ? modOfNode.get(b.declNode) : null;
     if (!mod) return out;
-    walkNodes(mod.ast.program, (x) => {
-      if (out.length > 50) return false;
-      if (!isCall(x)) return;
+    for (const x of indexOf(mod).methods) {
+      if (out.length > 50) break;
       const c = unwrap(x.callee);
-      if (!isMember(c) || !MUTATORS.has(propName(c))) return;
+      if (!MUTATORS.has(propName(c))) continue;
       const o = unwrap(c.object);
       if (o?.type === "Identifier" && o.name === b.name && bindingOf(o) === b) out.push({ method: propName(c), args: x.arguments, node: x });
-    });
+    }
     return out;
   };
   const REORDERERS = new Set(["reverse", "sort", "shift", "pop", "splice", "unshift", "fill", "copyWithin"]);
@@ -1055,14 +1078,13 @@ export function analyzeFunction(project, fnName, files, config) {
     if (reorderCache.has(b)) return reorderCache.get(b);
     let found = false;
     const mod = b.id ? modOfNode.get(b.id) : b.declNode ? modOfNode.get(b.declNode) : null;
-    if (mod) walkNodes(mod.ast.program, (x) => {
-      if (found) return false;
-      if (!isCall(x)) return;
+    for (const x of mod ? indexOf(mod).methods : []) {
+      if (found) break;
       const c = unwrap(x.callee);
-      if (!isMember(c) || !REORDERERS.has(propName(c))) return;
+      if (!REORDERERS.has(propName(c))) continue;
       const o = unwrap(c.object);
       if (o?.type === "Identifier" && o.name === b.name && bindingOf(o) === b) found = true;
-    });
+    }
     reorderCache.set(b, found);
     return found;
   };
@@ -1073,9 +1095,9 @@ export function analyzeFunction(project, fnName, files, config) {
     const mod = b.id ? modOfNode.get(b.id) : b.declNode ? modOfNode.get(b.declNode) : null;
     if (!mod || level > 3) return false;
     let found = false;
-    walkNodes(mod.ast.program, (x) => {
-      if (found) return false;
-      if (x.type !== "Identifier" || x.name !== b.name || bindingOf(x) !== b) return;
+    for (const x of indexOf(mod).names.get(b.name) ?? []) {
+      if (found) break;
+      if (bindingOf(x) !== b) continue;
       const p = parentNode(x);
       if ((p?.type === "VariableDeclarator" && p.init === x) || (p?.type === "AssignmentExpression" && p.right === x)) found = true;
       else if (isCall(p) && p.arguments.includes(x) && unwrap(p.callee)?.type === "Identifier") {
@@ -1090,7 +1112,7 @@ export function analyzeFunction(project, fnName, files, config) {
           }
         }
       }
-    });
+    }
     bindingEscapeCache.set(b, found);
     return found;
   };
@@ -1721,9 +1743,12 @@ export function analyzeFunction(project, fnName, files, config) {
   // read is evaluated on its own, so a comparison (u.email === email) or a call argument still shows them.
   // skip: the binding being read when the test is asked (its own value is still being worked out: reading it again
   // is a cycle, which reads as unknown anyway and would keep the binding's value out of the cache).
-  const readTaint = (node, env, depth, skip = null) => {
-    if (!node) return null;
-    const found = [];
+  // The names read are found once per expression (the tree never changes); their values are read every time.
+  const taintNames = new WeakMap();
+  const namesReadIn = (node) => {
+    let list = taintNames.get(node);
+    if (list) return list;
+    list = [];
     let n = 0;
     walkNodes(node, (x) => {
       if (x !== node && isFunctionNode(x)) return false;
@@ -1732,9 +1757,18 @@ export function analyzeFunction(project, fnName, files, config) {
       const p = parentNode(x);
       if (p && isMember(p) && p.property === x && !p.computed) return;
       if (p && (p.type === "ObjectProperty" || p.type === "ObjectMethod") && p.key === x && !p.computed) return;
-      if (skip && bindingOf(x) === skip) return;
-      found.push(...evaluate(x, env, depth + 1));
+      list.push(x);
     });
+    taintNames.set(node, list);
+    return list;
+  };
+  const readTaint = (node, env, depth, skip = null) => {
+    if (!node) return null;
+    const found = [];
+    for (const x of namesReadIn(node)) {
+      if (skip && bindingOf(x) === skip) continue;
+      found.push(...evaluate(x, env, depth + 1));
+    }
     return mergeTaint(found);
   };
   // Is the node inside an if, a ternary, the right side of && / || or a loop body, up to its function? (A cheap
@@ -1787,6 +1821,29 @@ export function analyzeFunction(project, fnName, files, config) {
     }, 2000);
     return out;
   };
+  // The tests inside a loop's body, in reading order, found once per body: which pass a value is kept from is asked for
+  // every value the pass sets, and a long loop body was walked again each time.
+  const passTests = [new WeakMap(), new WeakMap()];
+  const testsInPass = (body, narrow) => {
+    const cache = passTests[narrow ? 1 : 0];
+    let list = cache.get(body);
+    if (list) return list;
+    list = [];
+    walkNodes(body, (x) => {
+      if (x !== body && isFunctionNode(x)) return false;
+      if (x.type === "SwitchStatement") for (const t of switchTests(x)) list.push(t);
+      if (x.type === "TryStatement") for (const a of tryCallArgs(x)) list.push(a);
+      if (narrow) {
+        if (x.type === "IfStatement" && x.test && (exitsPass(x.consequent) || exitsPass(x.alternate))) list.push(x.test);
+        return true;
+      }
+      if ((x.type === "IfStatement" || x.type === "ConditionalExpression") && x.test) list.push(x.test);
+      if (x.type === "LogicalExpression") list.push(x.left);
+      return true;
+    }, 20000);
+    cache.set(body, list);
+    return list;
+  };
   const pickedByTest = (node, env, depth, skip = null, narrow = false) => {
     const found = [];
     const pendingTry = [];
@@ -1804,18 +1861,7 @@ export function analyzeFunction(project, fnName, files, config) {
         // A try between the node and this loop is inside the pass.
         for (const tr of pendingTry.splice(0)) for (const a of tryCallArgs(tr)) found.push(readTaint(a, env, depth, skip));
         if (p.test) found.push(readTaint(p.test, env, depth, skip));
-        walkNodes(p.body, (x) => {
-          if (x !== p.body && isFunctionNode(x)) return false;
-          if (x.type === "SwitchStatement") for (const t of switchTests(x)) found.push(readTaint(t, env, depth, skip));
-          if (x.type === "TryStatement") for (const a of tryCallArgs(x)) found.push(readTaint(a, env, depth, skip));
-          if (narrow) {
-            if (x.type === "IfStatement" && x.test && (exitsPass(x.consequent) || exitsPass(x.alternate))) found.push(readTaint(x.test, env, depth, skip));
-            return true;
-          }
-          if ((x.type === "IfStatement" || x.type === "ConditionalExpression") && x.test) found.push(readTaint(x.test, env, depth, skip));
-          if (x.type === "LogicalExpression") found.push(readTaint(x.left, env, depth, skip));
-          return true;
-        }, 20000);
+        for (const t of testsInPass(p.body, narrow)) found.push(readTaint(t, env, depth, skip));
       }
       child = p;
       p = parentNode(p);
@@ -2655,14 +2701,8 @@ export function analyzeFunction(project, fnName, files, config) {
   const callSitesOf = (fnNode) => {
     const sites = [];
     for (const mod of mods.values()) {
-      const complete = walkNodes(mod.ast.program, (x) => {
-        if (!isCall(x)) return;
-        const c = unwrap(x.callee);
-        if (c.type === "Identifier") {
-          const vals = evaluate(c);
-          if (vals.some((v) => v.k === "fn" && v.node === fnNode)) sites.push(x);
-        }
-      });
+      const { plain, complete } = indexOf(mod);
+      for (const x of plain) if (evaluate(unwrap(x.callee)).some((v) => v.k === "fn" && v.node === fnNode)) sites.push(x);
       if (!complete) partial("analysis-budget", mod.ast.program);
     }
     return sites;

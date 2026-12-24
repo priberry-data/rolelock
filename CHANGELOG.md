@@ -23,6 +23,9 @@ Fewer wrong findings, and a report you can read:
 - A secret-key call that takes many request values prints once, with the other values and their ids counted. One real
   app had 321 entries for one line. `--json` and SARIF still list every finding, and every id is unchanged.
 
+- Faster on projects with large edge functions: one real app went from over 30 seconds to under 3, with the same
+  report. Rolelock now walks each file once for its lookups, not once per helper function.
+
 ## 0.1.2 (23 December 2026)
 
 - **Fixed: a temporary table could hide a hole in the real one.** Rolelock ignored `TEMP`, so a migration that made a temporary copy with the same name as a real table and then dropped or altered it (`create temp table profiles as select * from public.profiles; drop table profiles;`) changed the real table in Rolelock's picture. A project with a hole could come back CLEAR. Temporary tables and views now have their own namespace, searched first as in Postgres, and are gone when their file ends. If your migrations use `create temp table`, `create temporary table` or `select into temp`, scan again.

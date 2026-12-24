@@ -23877,6 +23877,26 @@ function analyzeFunction(project, fnName, files, config) {
     const vals = evaluate(node, env, depth + 1);
     return vals.length === 1 && vals[0].k === "lit" && !vals[0].synth && (typeof vals[0].value === "string" || typeof vals[0].value === "number") ? String(vals[0].value) : null;
   }
+  const moduleIndexes = /* @__PURE__ */ new Map();
+  const indexOf = (mod) => {
+    let e = moduleIndexes.get(mod);
+    if (!e) {
+      e = { plain: [], methods: [], names: /* @__PURE__ */ new Map(), complete: true };
+      e.complete = walkNodes(mod.ast.program, (x) => {
+        if (x.type === "Identifier") {
+          const list = e.names.get(x.name);
+          if (list) list.push(x);
+          else e.names.set(x.name, [x]);
+        } else if (isCall(x)) {
+          const c = unwrap(x.callee);
+          if (c.type === "Identifier") e.plain.push(x);
+          else if (isMember(c)) e.methods.push(x);
+        }
+      });
+      moduleIndexes.set(mod, e);
+    }
+    return e;
+  };
   const MUTATORS = /* @__PURE__ */ new Set(["push", "unshift", "splice", "fill", "copyWithin", "set", "add", "append"]);
   const ARRAY_ADDERS = /* @__PURE__ */ new Set(["push", "unshift", "splice"]);
   const mutationCache = /* @__PURE__ */ new Map();
@@ -23886,14 +23906,13 @@ function analyzeFunction(project, fnName, files, config) {
     mutationCache.set(b, out);
     const mod = b.id ? modOfNode.get(b.id) : b.declNode ? modOfNode.get(b.declNode) : null;
     if (!mod) return out;
-    walkNodes(mod.ast.program, (x) => {
-      if (out.length > 50) return false;
-      if (!isCall(x)) return;
+    for (const x of indexOf(mod).methods) {
+      if (out.length > 50) break;
       const c = unwrap(x.callee);
-      if (!isMember(c) || !MUTATORS.has(propName(c))) return;
+      if (!MUTATORS.has(propName(c))) continue;
       const o = unwrap(c.object);
       if (o?.type === "Identifier" && o.name === b.name && bindingOf(o) === b) out.push({ method: propName(c), args: x.arguments, node: x });
-    });
+    }
     return out;
   };
   const REORDERERS = /* @__PURE__ */ new Set(["reverse", "sort", "shift", "pop", "splice", "unshift", "fill", "copyWithin"]);
@@ -23902,14 +23921,13 @@ function analyzeFunction(project, fnName, files, config) {
     if (reorderCache.has(b)) return reorderCache.get(b);
     let found = false;
     const mod = b.id ? modOfNode.get(b.id) : b.declNode ? modOfNode.get(b.declNode) : null;
-    if (mod) walkNodes(mod.ast.program, (x) => {
-      if (found) return false;
-      if (!isCall(x)) return;
+    for (const x of mod ? indexOf(mod).methods : []) {
+      if (found) break;
       const c = unwrap(x.callee);
-      if (!isMember(c) || !REORDERERS.has(propName(c))) return;
+      if (!REORDERERS.has(propName(c))) continue;
       const o = unwrap(c.object);
       if (o?.type === "Identifier" && o.name === b.name && bindingOf(o) === b) found = true;
-    });
+    }
     reorderCache.set(b, found);
     return found;
   };
@@ -23920,9 +23938,9 @@ function analyzeFunction(project, fnName, files, config) {
     const mod = b.id ? modOfNode.get(b.id) : b.declNode ? modOfNode.get(b.declNode) : null;
     if (!mod || level > 3) return false;
     let found = false;
-    walkNodes(mod.ast.program, (x) => {
-      if (found) return false;
-      if (x.type !== "Identifier" || x.name !== b.name || bindingOf(x) !== b) return;
+    for (const x of indexOf(mod).names.get(b.name) ?? []) {
+      if (found) break;
+      if (bindingOf(x) !== b) continue;
       const p = parentNode(x);
       if (p?.type === "VariableDeclarator" && p.init === x || p?.type === "AssignmentExpression" && p.right === x) found = true;
       else if (isCall(p) && p.arguments.includes(x) && unwrap(p.callee)?.type === "Identifier") {
@@ -23937,7 +23955,7 @@ function analyzeFunction(project, fnName, files, config) {
           }
         }
       }
-    });
+    }
     bindingEscapeCache.set(b, found);
     return found;
   };
@@ -24469,9 +24487,11 @@ function analyzeFunction(project, fnName, files, config) {
     return [UNKNOWN];
   };
   const argVals = (n, env, depth) => n.arguments.map((a) => a.type === "SpreadElement" ? [UNKNOWN] : evaluate(a, env, depth + 1));
-  const readTaint = (node, env, depth, skip = null) => {
-    if (!node) return null;
-    const found = [];
+  const taintNames = /* @__PURE__ */ new WeakMap();
+  const namesReadIn = (node) => {
+    let list = taintNames.get(node);
+    if (list) return list;
+    list = [];
     let n = 0;
     walkNodes(node, (x) => {
       if (x !== node && isFunctionNode(x)) return false;
@@ -24480,9 +24500,18 @@ function analyzeFunction(project, fnName, files, config) {
       const p = parentNode(x);
       if (p && isMember(p) && p.property === x && !p.computed) return;
       if (p && (p.type === "ObjectProperty" || p.type === "ObjectMethod") && p.key === x && !p.computed) return;
-      if (skip && bindingOf(x) === skip) return;
-      found.push(...evaluate(x, env, depth + 1));
+      list.push(x);
     });
+    taintNames.set(node, list);
+    return list;
+  };
+  const readTaint = (node, env, depth, skip = null) => {
+    if (!node) return null;
+    const found = [];
+    for (const x of namesReadIn(node)) {
+      if (skip && bindingOf(x) === skip) continue;
+      found.push(...evaluate(x, env, depth + 1));
+    }
     return mergeTaint(found);
   };
   const underTest = (node) => {
@@ -24519,6 +24548,27 @@ function analyzeFunction(project, fnName, files, config) {
     }, 2e3);
     return out;
   };
+  const passTests = [/* @__PURE__ */ new WeakMap(), /* @__PURE__ */ new WeakMap()];
+  const testsInPass = (body, narrow) => {
+    const cache = passTests[narrow ? 1 : 0];
+    let list = cache.get(body);
+    if (list) return list;
+    list = [];
+    walkNodes(body, (x) => {
+      if (x !== body && isFunctionNode(x)) return false;
+      if (x.type === "SwitchStatement") for (const t of switchTests(x)) list.push(t);
+      if (x.type === "TryStatement") for (const a of tryCallArgs(x)) list.push(a);
+      if (narrow) {
+        if (x.type === "IfStatement" && x.test && (exitsPass(x.consequent) || exitsPass(x.alternate))) list.push(x.test);
+        return true;
+      }
+      if ((x.type === "IfStatement" || x.type === "ConditionalExpression") && x.test) list.push(x.test);
+      if (x.type === "LogicalExpression") list.push(x.left);
+      return true;
+    }, 2e4);
+    cache.set(body, list);
+    return list;
+  };
   const pickedByTest = (node, env, depth, skip = null, narrow = false) => {
     const found = [];
     const pendingTry = [];
@@ -24532,18 +24582,7 @@ function analyzeFunction(project, fnName, files, config) {
       if (LOOP_TYPES.has(p.type) && child === p.body) {
         for (const tr of pendingTry.splice(0)) for (const a of tryCallArgs(tr)) found.push(readTaint(a, env, depth, skip));
         if (p.test) found.push(readTaint(p.test, env, depth, skip));
-        walkNodes(p.body, (x) => {
-          if (x !== p.body && isFunctionNode(x)) return false;
-          if (x.type === "SwitchStatement") for (const t of switchTests(x)) found.push(readTaint(t, env, depth, skip));
-          if (x.type === "TryStatement") for (const a of tryCallArgs(x)) found.push(readTaint(a, env, depth, skip));
-          if (narrow) {
-            if (x.type === "IfStatement" && x.test && (exitsPass(x.consequent) || exitsPass(x.alternate))) found.push(readTaint(x.test, env, depth, skip));
-            return true;
-          }
-          if ((x.type === "IfStatement" || x.type === "ConditionalExpression") && x.test) found.push(readTaint(x.test, env, depth, skip));
-          if (x.type === "LogicalExpression") found.push(readTaint(x.left, env, depth, skip));
-          return true;
-        }, 2e4);
+        for (const t of testsInPass(p.body, narrow)) found.push(readTaint(t, env, depth, skip));
       }
       child = p;
       p = parentNode(p);
@@ -25282,14 +25321,8 @@ function analyzeFunction(project, fnName, files, config) {
   const callSitesOf = (fnNode) => {
     const sites = [];
     for (const mod of mods.values()) {
-      const complete = walkNodes(mod.ast.program, (x) => {
-        if (!isCall(x)) return;
-        const c = unwrap(x.callee);
-        if (c.type === "Identifier") {
-          const vals = evaluate(c);
-          if (vals.some((v) => v.k === "fn" && v.node === fnNode)) sites.push(x);
-        }
-      });
+      const { plain: plain2, complete } = indexOf(mod);
+      for (const x of plain2) if (evaluate(unwrap(x.callee)).some((v) => v.k === "fn" && v.node === fnNode)) sites.push(x);
       if (!complete) partial("analysis-budget", mod.ast.program);
     }
     return sites;
