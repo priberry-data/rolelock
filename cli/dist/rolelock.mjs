@@ -27710,7 +27710,8 @@ function disposeSqlLedger(model, ledger3, h) {
     const file = fnFile(f);
     const at = W(file, w.line);
     const via = frame.via ? ` via ${frame.via}` : "";
-    const nc2 = (cause, detail = `${w.table}.${w.column}`) => set(w.key, { d: "not-checked", k: cause, detail: `${detail}${via}`, file, line: w.line });
+    const callable = frame.elevated && frame.depth === 0 && !frame.trigger && !frame.via && callableRoot(f) ? { function: f.name, by: canExecute(f, "anon").granted ? "anyone" : "signed-in" } : null;
+    const nc2 = (cause, detail = `${w.table}.${w.column}`) => set(w.key, { d: "not-checked", k: cause, detail: `${detail}${via}`, file, line: w.line, ...callable ? { callable } : {} });
     const ok = (k) => set(w.key, { d: "cleared", k, file, line: w.line });
     if (w.op === "unread") return nc2("function-body-unread", "body-too-large");
     if (w.op === "dynamic") {
@@ -32474,7 +32475,7 @@ function rowDisposition(d, owned) {
   if (d.d === "finding") return { disposition: "finding" };
   if (d.d === "cleared") return { disposition: `cleared:${String(d.k ?? "proven").slice(0, 80)}` };
   const cls = dispositionClass(d) ?? "unread";
-  return { disposition: `${cls}:${String(d.k ?? "unknown").slice(0, 80)}`, cause: String(d.k ?? ""), dispFile: typeof d.file === "string" ? d.file : null, dispLine: Number.isInteger(d.line) ? d.line : null, ...typeof d.detail === "string" ? { reason: d.detail.slice(0, 200) } : {} };
+  return { disposition: `${cls}:${String(d.k ?? "unknown").slice(0, 80)}`, cause: String(d.k ?? ""), dispFile: typeof d.file === "string" ? d.file : null, dispLine: Number.isInteger(d.line) ? d.line : null, ...typeof d.detail === "string" ? { reason: d.detail.slice(0, 200) } : {}, ...typeof d.callable?.function === "string" ? { callable: d.callable } : {} };
 }
 function projectTouchRows(project, views, viewDisp, viewOwned, tsLedger, fns) {
   const rows = /* @__PURE__ */ new Map();
@@ -32541,7 +32542,7 @@ function splitNotChecked(notChecked, rows) {
   }
   return unread;
 }
-var touchOut = (r) => ({ kind: r.kind, file: r.file, line: r.line, location: r.file ? `${r.file}${r.line ? `:${r.line}` : ""}` : null, disposition: r.disposition, detail: r.detail ?? null, ...r.cause ? { cause: r.cause } : {}, ...r.reason ? { reason: capName(r.reason) } : {}, ...r.more?.length ? { more: r.more } : {}, ...r.ledgerKind ? { ledgerKind: r.ledgerKind } : {} });
+var touchOut = (r) => ({ kind: r.kind, file: r.file, line: r.line, location: r.file ? `${r.file}${r.line ? `:${r.line}` : ""}` : null, disposition: r.disposition, detail: r.detail ?? null, ...r.cause ? { cause: r.cause } : {}, ...r.reason ? { reason: capName(r.reason) } : {}, ...r.callable && r.disposition.startsWith("unproven:") ? { callable: { function: capName(r.callable.function), by: r.callable.by } } : {}, ...r.more?.length ? { more: r.more } : {}, ...r.ledgerKind ? { ledgerKind: r.ledgerKind } : {} });
 function summariseLedger(all) {
   const out = emptyLedger();
   for (const e of [...all.values()].sort((a, b) => compareBytes(`${a.file}:${String(a.line).padStart(8, "0")}`, `${b.file}:${String(b.line).padStart(8, "0")}`))) {
@@ -33069,7 +33070,8 @@ function dispositionText(t) {
   if (cls === "unread") return `couldn't be read (${k})`;
   return d;
 }
-var touchLine = (t) => t.disposition === "unproven:user-writable-column" ? `${t.location ?? "(no file)"}  ${t.reason ?? t.detail ?? "a column"}: users can set it themselves, and nothing in supabase/ gates on it` : `${t.location ?? "(no file)"}  ${TOUCH_TEXT[t.kind] ?? t.kind}${t.detail ? ` (${t.detail})` : ""}: ${dispositionText(t)}${(t.more ?? []).length ? `; also ${t.more.map((m) => `${m.cause}${m.reason ? ` [${m.reason}]` : ""}`).join(", ")}` : ""}`;
+var callableText = (t) => t.callable?.function ? `. ${t.callable.by === "anyone" ? "Anyone, signed in or not," : "Any signed-in user"} can call ${t.callable.function}(); check who it lets through. Fix` : "";
+var touchLine = (t) => t.disposition === "unproven:user-writable-column" ? `${t.location ?? "(no file)"}  ${t.reason ?? t.detail ?? "a column"}: users can set it themselves, and nothing in supabase/ gates on it` : `${t.location ?? "(no file)"}  ${TOUCH_TEXT[t.kind] ?? t.kind}${t.detail ? ` (${t.detail})` : ""}: ${dispositionText(t)}${callableText(t)}${(t.more ?? []).length ? `; also ${t.more.map((m) => `${m.cause}${m.reason ? ` [${m.reason}]` : ""}`).join(", ")}` : ""}`;
 var MAX_TOUCH_TEXT = 30;
 function toJson(result) {
   return JSON.stringify(deepStrip(result), null, 2);
@@ -33180,7 +33182,7 @@ function toSarif(result) {
   const note2 = (t) => ({
     ruleId: REVIEW_RULE,
     level: "note",
-    message: { text: `${TOUCH_TEXT[t.kind] ?? t.kind}${t.detail ? ` (${t.detail})` : ""}: ${dispositionText(t)}.${t.disposition.startsWith("unproven:") && touchHint(t) ? ` Fix: ${touchHint(t)}` : ""}` },
+    message: { text: `${TOUCH_TEXT[t.kind] ?? t.kind}${t.detail ? ` (${t.detail})` : ""}: ${dispositionText(t)}${callableText(t).replace(/ Fix$/, "") || "."}${t.disposition.startsWith("unproven:") && touchHint(t) ? ` Fix: ${touchHint(t)}` : ""}` },
     locations: locationOf(t.location),
     properties: { kind: t.kind, disposition: t.disposition }
   });

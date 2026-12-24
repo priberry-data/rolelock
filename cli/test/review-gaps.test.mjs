@@ -40,3 +40,23 @@ test("SQL in the migrations folder that the CLI would skip is NOT CHECKED, never
   const some = await analyse({ [M]: "create table public.notes (id uuid);\n", "supabase/migrations/notes.sql": "select 1;" });
   assert.ok(!some.notChecked.some((n) => n.cause === "migrations-not-applied"), "some are applied: the others are listed as before");
 });
+
+test("a write Rolelock couldn't prove says who can call the function it sits in", async () => {
+  const sql = (end, body = "update public.profiles set role = r where id = u") => `create table public.profiles (id uuid primary key references auth.users(id), role text not null default 'user');
+alter table public.profiles enable row level security;
+create policy own on public.profiles for select to authenticated using (auth.uid() = id);
+create function public.set_role(u uuid, r text) returns void language sql security definer as $$ ${body} $$;
+${end}`;
+  const F = "public.set_role(uuid, text)";
+  const by = async (end) => (await analyse({ [M]: sql(end) })).touchPoints.find((t) => t.kind === "privileged-write")?.callable ?? null;
+  const anyone = { function: "set_role", by: "anyone" };
+  assert.deepEqual(await by(""), anyone);
+  // Supabase grants anon by name too, so taking it from PUBLIC alone changes nothing; nor does anon alone.
+  assert.deepEqual(await by(`revoke execute on function ${F} from public;`), anyone);
+  assert.deepEqual(await by(`revoke execute on function ${F} from anon;`), anyone);
+  assert.deepEqual(await by(`revoke execute on function ${F} from public, anon;`), { function: "set_role", by: "signed-in" });
+  assert.equal(await by(`revoke execute on function ${F} from public, anon, authenticated;`), null);
+  const r = await analyse({ [M]: sql("") });
+  assert.equal(r.verdict, "NOTHING FOUND");
+  assert.match(renderText(r), /Anyone, signed in or not, can call set_role\(\); check who it lets through\. Fix: set the column/);
+});

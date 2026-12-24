@@ -598,7 +598,7 @@ function rowDisposition(d, owned) {
   if (d.d === "finding") return { disposition: "finding" };
   if (d.d === "cleared") return { disposition: `cleared:${String(d.k ?? "proven").slice(0, 80)}` };
   const cls = dispositionClass(d) ?? "unread";
-  return { disposition: `${cls}:${String(d.k ?? "unknown").slice(0, 80)}`, cause: String(d.k ?? ""), dispFile: typeof d.file === "string" ? d.file : null, dispLine: Number.isInteger(d.line) ? d.line : null, ...(typeof d.detail === "string" ? { reason: d.detail.slice(0, 200) } : {}) };
+  return { disposition: `${cls}:${String(d.k ?? "unknown").slice(0, 80)}`, cause: String(d.k ?? ""), dispFile: typeof d.file === "string" ? d.file : null, dispLine: Number.isInteger(d.line) ? d.line : null, ...(typeof d.detail === "string" ? { reason: d.detail.slice(0, 200) } : {}), ...(typeof d.callable?.function === "string" ? { callable: d.callable } : {}) };
 }
 function projectTouchRows(project, views, viewDisp, viewOwned, tsLedger, fns) {
   const rows = new Map();
@@ -673,7 +673,7 @@ function splitNotChecked(notChecked, rows) {
   }
   return unread;
 }
-const touchOut = (r) => ({ kind: r.kind, file: r.file, line: r.line, location: r.file ? `${r.file}${r.line ? `:${r.line}` : ""}` : null, disposition: r.disposition, detail: r.detail ?? null, ...(r.cause ? { cause: r.cause } : {}), ...(r.reason ? { reason: capName(r.reason) } : {}), ...(r.more?.length ? { more: r.more } : {}), ...(r.ledgerKind ? { ledgerKind: r.ledgerKind } : {}) });
+const touchOut = (r) => ({ kind: r.kind, file: r.file, line: r.line, location: r.file ? `${r.file}${r.line ? `:${r.line}` : ""}` : null, disposition: r.disposition, detail: r.detail ?? null, ...(r.cause ? { cause: r.cause } : {}), ...(r.reason ? { reason: capName(r.reason) } : {}), ...(r.callable && r.disposition.startsWith("unproven:") ? { callable: { function: capName(r.callable.function), by: r.callable.by } } : {}), ...(r.more?.length ? { more: r.more } : {}), ...(r.ledgerKind ? { ledgerKind: r.ledgerKind } : {}) });
 
 function summariseLedger(all) {
   const out = emptyLedger();

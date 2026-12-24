@@ -15,6 +15,8 @@ ordinary signed-up user, on a throwaway Postgres built from the SQL of about 220
 
 Fewer wrong findings, and a report you can read:
 
+- A role, plan or credits write on the review list now says who can call the function it sits in, following every `grant`
+  and `revoke` in order (`callable` in `--json`).
 - Check C now follows the caller's token through `header.split(" ")[1]`, `header.match(...)?.[1]`, `Bearer ${token}` put
   back together for a new client, a fallback such as `header ?? ""`, and sign-in helpers that return `user?.id ?? null`
   or `{ user, error }`. These correct checks were reported as "no user check".

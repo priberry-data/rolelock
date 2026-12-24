@@ -667,7 +667,9 @@ export function disposeSqlLedger(model, ledger, h) {
     const file = fnFile(f);
     const at = W(file, w.line);
     const via = frame.via ? ` via ${frame.via}` : "";
-    const nc = (cause, detail = `${w.table}.${w.column}`) => set(w.key, { d: "not-checked", k: cause, detail: `${detail}${via}`, file, line: w.line });
+    // Who may call the function this write sits in, for the review list (text only: it decides nothing).
+    const callable = frame.elevated && frame.depth === 0 && !frame.trigger && !frame.via && callableRoot(f) ? { function: f.name, by: canExecute(f, "anon").granted ? "anyone" : "signed-in" } : null;
+    const nc = (cause, detail = `${w.table}.${w.column}`) => set(w.key, { d: "not-checked", k: cause, detail: `${detail}${via}`, file, line: w.line, ...(callable ? { callable } : {}) });
     const ok = (k) => set(w.key, { d: "cleared", k, file, line: w.line });
     if (w.op === "unread") return nc("function-body-unread", "body-too-large");
     if (w.op === "dynamic") {

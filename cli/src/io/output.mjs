@@ -213,7 +213,9 @@ export function dispositionText(t) {
   if (cls === "unread") return `couldn't be read (${k})`;
   return d;
 }
-const touchLine = (t) => t.disposition === "unproven:user-writable-column" ? `${t.location ?? "(no file)"}  ${t.reason ?? t.detail ?? "a column"}: users can set it themselves, and nothing in supabase/ gates on it` : `${t.location ?? "(no file)"}  ${TOUCH_TEXT[t.kind] ?? t.kind}${t.detail ? ` (${t.detail})` : ""}: ${dispositionText(t)}${(t.more ?? []).length ? `; also ${t.more.map((m) => `${m.cause}${m.reason ? ` [${m.reason}]` : ""}`).join(", ")}` : ""}`;
+// Who may call the function a write sits in: the first thing to look at (25 Dec 2026).
+const callableText = (t) => t.callable?.function ? `. ${t.callable.by === "anyone" ? "Anyone, signed in or not," : "Any signed-in user"} can call ${t.callable.function}(); check who it lets through. Fix` : "";
+const touchLine = (t) => t.disposition === "unproven:user-writable-column" ? `${t.location ?? "(no file)"}  ${t.reason ?? t.detail ?? "a column"}: users can set it themselves, and nothing in supabase/ gates on it` : `${t.location ?? "(no file)"}  ${TOUCH_TEXT[t.kind] ?? t.kind}${t.detail ? ` (${t.detail})` : ""}: ${dispositionText(t)}${callableText(t)}${(t.more ?? []).length ? `; also ${t.more.map((m) => `${m.cause}${m.reason ? ` [${m.reason}]` : ""}`).join(", ")}` : ""}`;
 const MAX_TOUCH_TEXT = 30;
 
 export function toJson(result) {
@@ -333,7 +335,7 @@ export function toSarif(result) {
   const note = (t) => ({
     ruleId: REVIEW_RULE,
     level: "note",
-    message: { text: `${TOUCH_TEXT[t.kind] ?? t.kind}${t.detail ? ` (${t.detail})` : ""}: ${dispositionText(t)}.${t.disposition.startsWith("unproven:") && touchHint(t) ? ` Fix: ${touchHint(t)}` : ""}` },
+    message: { text: `${TOUCH_TEXT[t.kind] ?? t.kind}${t.detail ? ` (${t.detail})` : ""}: ${dispositionText(t)}${callableText(t).replace(/ Fix$/, "") || "."}${t.disposition.startsWith("unproven:") && touchHint(t) ? ` Fix: ${touchHint(t)}` : ""}` },
     locations: locationOf(t.location),
     properties: { kind: t.kind, disposition: t.disposition },
   });
