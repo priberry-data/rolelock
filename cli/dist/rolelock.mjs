@@ -29504,7 +29504,10 @@ function runInner(model, fns, config, ctx, outcomes = /* @__PURE__ */ new Set())
         for (const ev of ["insert", "update"]) if (guardFor(model, idx, tr, t, c, info, ev, PROFILE.api).relevant) guardTriggers.add(tr.key);
       }
       const trusted = [...trustReaders(model, idx, t, c, fns, guardTriggers), ...parents.filter((pt) => pt.columns.has(c)).flatMap((pt) => trustReaders(model, idx, pt, c, fns, guardTriggers))];
-      if (!trusted.length) continue;
+      if (!trusted.length) {
+        if (cat !== "role" || ABOUT_PEOPLE.test(t.name) || [...t.columns.keys()].some((k) => PERSON_ID.test(k))) unusedButWritable(model, idx, { t, c, col, info, cat, schema }, { fns, signupWrites, definerWrites, ctx, triggerWrites, triggerSets }, notChecked);
+        continue;
+      }
       const colRef = { table: displayKey(t.key), column: c, impact: cat };
       const base = { t, c, col, info, cat, trusted, colRef, schema };
       const out = analyseColumn(model, idx, base, fns, signupWrites, definerWrites, ctx, triggerWrites, triggerSets, { outcomes });
@@ -29530,6 +29533,21 @@ function runInner(model, fns, config, ctx, outcomes = /* @__PURE__ */ new Set())
     if (!out.candidates.length) for (const cl of out.cleared) cleared.push({ ...cl, column: `auth.users.${c}` });
   }
   return { candidates, cleared, notChecked };
+}
+var ABOUT_PEOPLE = /(^|_)(user|profile|account|member|membership|subscriber|subscription)s?($|_)/i;
+var PERSON_ID = /^(user_id|owner_id|auth_user_id|profile_id|member_id|account_id|uid|user_uuid)$/i;
+function unusedButWritable(model, idx, { t, c, col, info, cat, schema }, { fns, signupWrites, definerWrites, ctx, triggerWrites, triggerSets }, notChecked) {
+  const stub = [{ kind: "edge-function", name: "your app", where: null }];
+  const base = { t, c, col, info, cat, trusted: stub, colRef: { table: displayKey(t.key), column: c, impact: cat }, schema };
+  const out = analyseColumn(model, idx, base, fns, signupWrites, definerWrites, ctx, triggerWrites, triggerSets, { outcomes: /* @__PURE__ */ new Set() });
+  const cand = out.candidates.find((x) => ["direct", "rls-off"].includes(x.writePath?.kind));
+  if (!cand) return;
+  const m = typeof cand.where === "string" ? /^(.*):(\d+)$/.exec(cand.where) : null;
+  const at = { file: m ? m[1] : t.where?.file ?? null, line: m ? Number(m[2]) : t.where?.line ?? null };
+  const name = `${tableLabel(t.key)}.${safeName(c) ?? "a column"}`;
+  const same = notChecked.find((n) => n.cause === "user-writable-column" && n.file === at.file && n.line === at.line);
+  if (same) same.detail = same.detail.length + name.length > 74 ? same.detail.replace(/( and more)?$/, " and more") : `${same.detail}, ${name}`;
+  else notChecked.push({ cause: "user-writable-column", ...at, detail: name });
 }
 function edgeWritesUnknownTables(model, fns, ctx) {
   const out = [];
@@ -31866,7 +31884,11 @@ var UNPROVEN_SQL_DETAIL = /* @__PURE__ */ new Set([
   "variadic"
   // a call to a VARIADIC function
 ]);
-var UNPROVEN_CAUSE = /* @__PURE__ */ new Set(["privileged-write-value-unproven"]);
+var UNPROVEN_CAUSE = /* @__PURE__ */ new Set([
+  "privileged-write-value-unproven",
+  "user-writable-column"
+  // users can set a role, plan or approval that nothing in supabase/ gates on (the column is listed)
+]);
 var BY_DETAIL = /* @__PURE__ */ new Set(["edge-function-partial", "function-body-unread", "unknown-effect", "call-edge-unfollowed", "rule-partial"]);
 var detailCode = (d) => {
   const s = String(d ?? "");
@@ -31934,7 +31956,7 @@ function fillPrompt(template, vars = {}, { version, dir } = {}) {
 }
 
 // src/core/version.mjs
-var VERSION = "0.1.2";
+var VERSION = "0.1.3";
 var TOOL = "rolelock";
 var RESULT_SCHEMA = 1;
 
@@ -31947,7 +31969,7 @@ var NOT_VISIBLE = Object.freeze([
 ]);
 var CHECKS = /* @__PURE__ */ new Set(["b", "c", "input"]);
 var DEFAULT_TIME_BUDGET_MS = 6e4;
-var RULE_NC_CAUSES = /* @__PURE__ */ new Set(["function-body-unread", "edge-function-partial", "rule-partial", "privileged-write-value-unproven"]);
+var RULE_NC_CAUSES = /* @__PURE__ */ new Set(["function-body-unread", "edge-function-partial", "rule-partial", "privileged-write-value-unproven", "user-writable-column"]);
 var LEDGER_NC_CAUSES = /* @__PURE__ */ new Set(["privileged-write-value-unproven", "call-edge-unfollowed", "function-body-unread", "unknown-effect", "touch-not-dispositioned"]);
 var MAX_LEDGER_LIST = 100;
 var MAX_TOUCH_LIST = 500;
@@ -32220,6 +32242,7 @@ async function scanInner(inputFiles, options) {
       v.model.ledger = sqlTouchPoints(v.model);
     }
     read.notApplied.push(...project.notApplied);
+    if (project.notApplied.length && !project.migrations.length) notChecked.push(nc("migrations-not-applied", { file: project.notApplied[0], detail: `${project.notApplied.length} SQL file${project.notApplied.length === 1 ? "" : "s"}, none named <timestamp>_<name>.sql` }));
     if (project.initMaybeSkipped) notChecked.push(nc("migration-init-skipped", { file: project.initMaybeSkipped, detail: "the Supabase CLI skips a first migration named with a 14-digit timestamp and _init.sql, dated before 2021-12-09, when nothing sorts before it; check with supabase migration list" }));
     if (project.migrationOrderAmbiguous) notChecked.push(nc("migration-order-ambiguous", { file: `${project.root}/migrations`, detail: "give every migration a timestamp of the same width (supabase migration new uses 14 digits)" }));
     const seen = /* @__PURE__ */ new Set();
@@ -32855,6 +32878,8 @@ var NC_TEXT = {
   "check-not-built": "This check isn't built yet",
   "rule-bad-candidate": "A check returned something unexpected",
   // The SQL ledger (ROOT-CAUSE 3.1-3.3, 30 Nov 2026).
+  "migrations-not-applied": "No file in the migrations folder has a name the Supabase CLI applies, so the database's real SQL wasn't read",
+  "user-writable-column": "Users can set this role, plan, credit or approval column themselves, and nothing in supabase/ gates on it",
   "privileged-write-value-unproven": "A function or trigger writes a role, money or approval column with a value Rolelock couldn't prove",
   "call-edge-unfollowed": "A call into a function that writes a role, money or approval column couldn't be followed",
   "touch-not-dispositioned": "A privileged place (a role, money or approval write, or a secret-key call in an edge function) wasn't decided by any check"
@@ -32925,6 +32950,8 @@ var CAUSE_HINT = {
   "rule-partial": "write the part named here plainly so Rolelock can follow it",
   "check-not-built": "check this by hand until Rolelock ships it",
   "rule-bad-candidate": "rerun with --json and report the error",
+  "migrations-not-applied": "name the files <timestamp>_<name>.sql, or run supabase db pull to get your live database's SQL",
+  "user-writable-column": "look for code in your app that trusts it (to show paid features or admin pages, say). If any does, let only your server set it",
   "privileged-write-value-unproven": "set the column from a plain value (a literal, auth.uid(), the column itself, now() or a row of a table API callers can't write), or add a check that only an admin can reach this write",
   "call-edge-unfollowed": "call the function plainly, with one signature and arguments matching it",
   "touch-not-dispositioned": "rerun with --json and report it; Rolelock found this write but no check decided it"
@@ -32995,7 +33022,7 @@ function dispositionText(t) {
   if (cls === "unread") return `couldn't be read (${k})`;
   return d;
 }
-var touchLine = (t) => `${t.location ?? "(no file)"}  ${TOUCH_TEXT[t.kind] ?? t.kind}${t.detail ? ` (${t.detail})` : ""}: ${dispositionText(t)}${(t.more ?? []).length ? `; also ${t.more.map((m) => `${m.cause}${m.reason ? ` [${m.reason}]` : ""}`).join(", ")}` : ""}`;
+var touchLine = (t) => t.disposition === "unproven:user-writable-column" ? `${t.location ?? "(no file)"}  ${t.reason ?? t.detail ?? "a column"}: users can set it themselves, and nothing in supabase/ gates on it` : `${t.location ?? "(no file)"}  ${TOUCH_TEXT[t.kind] ?? t.kind}${t.detail ? ` (${t.detail})` : ""}: ${dispositionText(t)}${(t.more ?? []).length ? `; also ${t.more.map((m) => `${m.cause}${m.reason ? ` [${m.reason}]` : ""}`).join(", ")}` : ""}`;
 var MAX_TOUCH_TEXT = 30;
 function toJson(result) {
   return JSON.stringify(deepStrip(result), null, 2);

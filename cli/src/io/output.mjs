@@ -40,6 +40,8 @@ export const NC_TEXT = {
   "check-not-built": "This check isn't built yet",
   "rule-bad-candidate": "A check returned something unexpected",
   // The SQL ledger (ROOT-CAUSE 3.1-3.3, 30 Nov 2026).
+  "migrations-not-applied": "No file in the migrations folder has a name the Supabase CLI applies, so the database's real SQL wasn't read",
+  "user-writable-column": "Users can set this role, plan, credit or approval column themselves, and nothing in supabase/ gates on it",
   "privileged-write-value-unproven": "A function or trigger writes a role, money or approval column with a value Rolelock couldn't prove",
   "call-edge-unfollowed": "A call into a function that writes a role, money or approval column couldn't be followed",
   "touch-not-dispositioned": "A privileged place (a role, money or approval write, or a secret-key call in an edge function) wasn't decided by any check",
@@ -114,6 +116,8 @@ export const CAUSE_HINT = {
   "rule-partial": "write the part named here plainly so Rolelock can follow it",
   "check-not-built": "check this by hand until Rolelock ships it",
   "rule-bad-candidate": "rerun with --json and report the error",
+  "migrations-not-applied": "name the files <timestamp>_<name>.sql, or run supabase db pull to get your live database's SQL",
+  "user-writable-column": "look for code in your app that trusts it (to show paid features or admin pages, say). If any does, let only your server set it",
   "privileged-write-value-unproven": "set the column from a plain value (a literal, auth.uid(), the column itself, now() or a row of a table API callers can't write), or add a check that only an admin can reach this write",
   "call-edge-unfollowed": "call the function plainly, with one signature and arguments matching it",
   "touch-not-dispositioned": "rerun with --json and report it; Rolelock found this write but no check decided it",
@@ -191,7 +195,7 @@ export function dispositionText(t) {
   if (cls === "unread") return `couldn't be read (${k})`;
   return d;
 }
-const touchLine = (t) => `${t.location ?? "(no file)"}  ${TOUCH_TEXT[t.kind] ?? t.kind}${t.detail ? ` (${t.detail})` : ""}: ${dispositionText(t)}${(t.more ?? []).length ? `; also ${t.more.map((m) => `${m.cause}${m.reason ? ` [${m.reason}]` : ""}`).join(", ")}` : ""}`;
+const touchLine = (t) => t.disposition === "unproven:user-writable-column" ? `${t.location ?? "(no file)"}  ${t.reason ?? t.detail ?? "a column"}: users can set it themselves, and nothing in supabase/ gates on it` : `${t.location ?? "(no file)"}  ${TOUCH_TEXT[t.kind] ?? t.kind}${t.detail ? ` (${t.detail})` : ""}: ${dispositionText(t)}${(t.more ?? []).length ? `; also ${t.more.map((m) => `${m.cause}${m.reason ? ` [${m.reason}]` : ""}`).join(", ")}` : ""}`;
 const MAX_TOUCH_TEXT = 30;
 
 export function toJson(result) {

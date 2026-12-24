@@ -1923,7 +1923,13 @@ function runInner(model, fns, config, ctx, outcomes = new Set()) {
         for (const ev of ["insert", "update"]) if (guardFor(model, idx, tr, t, c, info, ev, PROFILE.api).relevant) guardTriggers.add(tr.key);
       }
       const trusted = [...trustReaders(model, idx, t, c, fns, guardTriggers), ...parents.filter((pt) => pt.columns.has(c)).flatMap((pt) => trustReaders(model, idx, pt, c, fns, guardTriggers))];
-      if (!trusted.length) continue; // gating not visible in supabase/ (client code is listed as not visible)
+      if (!trusted.length) {
+        // Nothing in supabase/ gates on it, so it isn't a finding: the app's own code may, and Rolelock doesn't read that.
+        // If users can write it, it goes on the review list (25 Dec 2026: users who can set their own subscriptions.plan
+        // got CLEAR). A role on a table with nobody's id in it is a job title, not a right.
+        if (cat !== "role" || ABOUT_PEOPLE.test(t.name) || [...t.columns.keys()].some((k) => PERSON_ID.test(k))) unusedButWritable(model, idx, { t, c, col, info, cat, schema }, { fns, signupWrites, definerWrites, ctx, triggerWrites, triggerSets }, notChecked);
+        continue;
+      }
       const colRef = { table: displayKey(t.key), column: c, impact: cat };
       const base = { t, c, col, info, cat, trusted, colRef, schema };
       const out = analyseColumn(model, idx, base, fns, signupWrites, definerWrites, ctx, triggerWrites, triggerSets, { outcomes });
@@ -1954,6 +1960,23 @@ function runInner(model, fns, config, ctx, outcomes = new Set()) {
     if (!out.candidates.length) for (const cl of out.cleared) cleared.push({ ...cl, column: `auth.users.${c}` });
   }
   return { candidates, cleared, notChecked };
+}
+
+const ABOUT_PEOPLE = /(^|_)(user|profile|account|member|membership|subscriber|subscription)s?($|_)/i;
+const PERSON_ID = /^(user_id|owner_id|auth_user_id|profile_id|member_id|account_id|uid|user_uuid)$/i;
+function unusedButWritable(model, idx, { t, c, col, info, cat, schema }, { fns, signupWrites, definerWrites, ctx, triggerWrites, triggerSets }, notChecked) {
+  const stub = [{ kind: "edge-function", name: "your app", where: null }];
+  const base = { t, c, col, info, cat, trusted: stub, colRef: { table: displayKey(t.key), column: c, impact: cat }, schema };
+  const out = analyseColumn(model, idx, base, fns, signupWrites, definerWrites, ctx, triggerWrites, triggerSets, { outcomes: new Set() });
+  const cand = out.candidates.find((x) => ["direct", "rls-off"].includes(x.writePath?.kind));
+  if (!cand) return;
+  const m = typeof cand.where === "string" ? /^(.*):(\d+)$/.exec(cand.where) : null;
+  const at = { file: m ? m[1] : t.where?.file ?? null, line: m ? Number(m[2]) : t.where?.line ?? null };
+  const name = `${tableLabel(t.key)}.${safeName(c) ?? "a column"}`;
+  // One policy usually opens several columns: one line on the review list, naming each.
+  const same = notChecked.find((n) => n.cause === "user-writable-column" && n.file === at.file && n.line === at.line);
+  if (same) same.detail = same.detail.length + name.length > 74 ? same.detail.replace(/( and more)?$/, " and more") : `${same.detail}, ${name}`;
+  else notChecked.push({ cause: "user-writable-column", ...at, detail: name });
 }
 
 // Path 6 can only judge a table the project's migrations create (Hunt round 4, H4-13). A secret- or unknown-key edge

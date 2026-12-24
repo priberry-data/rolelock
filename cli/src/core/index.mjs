@@ -39,7 +39,7 @@ export const NOT_VISIBLE = Object.freeze([
 
 const CHECKS = new Set(["b", "c", "input"]);
 const DEFAULT_TIME_BUDGET_MS = 60000;
-const RULE_NC_CAUSES = new Set(["function-body-unread", "edge-function-partial", "rule-partial", "privileged-write-value-unproven"]);
+const RULE_NC_CAUSES = new Set(["function-body-unread", "edge-function-partial", "rule-partial", "privileged-write-value-unproven", "user-writable-column"]);
 // Causes a ledger disposition may carry (core/ledger.mjs, rules' dispositions). Anything else becomes rule-partial.
 const LEDGER_NC_CAUSES = new Set(["privileged-write-value-unproven", "call-edge-unfollowed", "function-body-unread", "unknown-effect", "touch-not-dispositioned"]);
 const MAX_LEDGER_LIST = 100;
@@ -351,6 +351,9 @@ async function scanInner(inputFiles, options) {
       v.model.ledger = sqlTouchPoints(v.model);
     }
     read.notApplied.push(...project.notApplied);
+    // SQL in the migrations folder, and not one file the CLI would apply: the database came from SQL Rolelock never put
+    // in the model, so nothing it says about the database holds (25 Dec 2026: this used to be CLEAR).
+    if (project.notApplied.length && !project.migrations.length) notChecked.push(nc("migrations-not-applied", { file: project.notApplied[0], detail: `${project.notApplied.length} SQL file${project.notApplied.length === 1 ? "" : "s"}, none named <timestamp>_<name>.sql` }));
     // Migration names whose prefixes differ in width (9_ and 10_): the CLI's order (byte order of the name) and the
     // numeric order disagree, and which one the live database used can't be known from the files (29 Nov 2026).
     // A first <14 digits>_init.sql older than 2021-12-09: the Supabase CLI skips it when it is the first entry of the

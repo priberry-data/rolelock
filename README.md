@@ -2,7 +2,7 @@
 
 **Can your users raise their own role? Rolelock reads your Supabase project for two holes: users who can raise their own role, and edge functions that act on a user id the request picked.**
 
-> **Version 0.1.2.** Checks B and C will keep improving. Each check has an on switch in its rule
+> **Version 0.1.3.** Checks B and C will keep improving. Each check has an on switch in its rule
 > file; a check that is switched off is reported as NOT CHECKED, never CLEAR.
 
 Rolelock reads the `supabase/` folder on your computer: migrations, database functions, edge functions and
@@ -40,7 +40,7 @@ owners and Supabase have been told. Rolelock itself ships with rule names and fi
 ## Run it
 
 ```bash
-npx rolelock@0.1.2 /path/to/your-app
+npx rolelock@0.1.3 /path/to/your-app
 ```
 
 Always pin the exact version, and run it from outside the project you scan, so a copy installed inside that project
@@ -82,7 +82,7 @@ rolelock mcp
 | **NOT CHECKED** | Part of the project couldn't be read, whatever else was found | 2 |
 | **FINDINGS** | At least one unignored finding, none blocking, and everything was read | 0 |
 | **NOTHING FOUND** | No finding, everything was read, and there are places that could have a hole: Rolelock found none in them and lists them for you to review | 0 |
-| **CLEAR** | No finding, everything was read, and nothing privileged to check: no edge function uses the secret key, and no privileged column is written by SQL or protected only by a guard | 0 |
+| **CLEAR** | No finding, everything was read, and nothing privileged to check: no edge function uses the secret key, and no privileged column is written by SQL, protected only by a guard, or open for users to set | 0 |
 | usage error | Unknown option or bad value | 3 |
 
 Rolelock is a finder, not a certifier. Neither quiet verdict says your app has no hole.
@@ -146,7 +146,7 @@ lines, never an agent.
   editor declares), plus `~`, `..`, the disk root, your home folder and symlinked folders.
 
   ```json
-  { "mcpServers": { "rolelock": { "command": "npx", "args": ["-y", "rolelock@0.1.2", "mcp"] } } }
+  { "mcpServers": { "rolelock": { "command": "npx", "args": ["-y", "rolelock@0.1.3", "mcp"] } } }
   ```
 - **Agent skill:** [cli/skill/rolelock/SKILL.md](cli/skill/rolelock/SKILL.md) tells a coding agent how to run Rolelock,
   explain each verdict, and apply the fix prompts without breaking the house rules.

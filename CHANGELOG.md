@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.3 (not released yet)
+
+Two ways a project with something to look at could still get CLEAR. We found them by trying the holes for real, as an
+ordinary signed-up user, on a throwaway Postgres built from the SQL of about 220 public apps.
+
+- A role, plan, credits or approval column that users can set themselves is now on the review list even when nothing in
+  `supabase/` uses it (NOTHING FOUND, not CLEAR). It is a hole only if your app's own code trusts it, and Rolelock
+  doesn't read that, so it isn't a finding.
+- SQL in the migrations folder with no file the Supabase CLI would apply (names without a timestamp) is NOT CHECKED. It
+  was CLEAR, though none of it had been read.
+
 ## 0.1.2 (23 December 2026)
 
 - **Fixed: a temporary table could hide a hole in the real one.** Rolelock ignored `TEMP`, so a migration that made a temporary copy with the same name as a real table and then dropped or altered it (`create temp table profiles as select * from public.profiles; drop table profiles;`) changed the real table in Rolelock's picture. A project with a hole could come back CLEAR. Temporary tables and views now have their own namespace, searched first as in Postgres, and are gone when their file ends. If your migrations use `create temp table`, `create temporary table` or `select into temp`, scan again.

@@ -810,7 +810,8 @@ create policy own on public.profiles for update to authenticated using (id = aut
 create policy read_own on public.profiles for select to authenticated using (id = auth.uid());
 `;
   const r = await scanB({ [MIG]: sql });
-  assertClear(r);
+  assert.equal(r.findings.length, 0);
+  assert.deepEqual(r.touchPoints.filter((t) => t.disposition === "unproven:user-writable-column").map((t) => t.reason), ["public.profiles.is_pro, public.profiles.role"]); // 25 Dec 2026: on the review list, not silent
 });
 
 test("a flag read only for the row being accessed (is_public) is not a tenancy key", async () => {

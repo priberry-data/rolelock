@@ -42,7 +42,10 @@ const UNPROVEN_SQL_DETAIL = new Set([
 ]);
 
 // Top-level causes that are always "unproven".
-const UNPROVEN_CAUSE = new Set(["privileged-write-value-unproven"]);
+const UNPROVEN_CAUSE = new Set([
+  "privileged-write-value-unproven",
+  "user-writable-column", // users can set a role, plan or approval that nothing in supabase/ gates on (the column is listed)
+]);
 // Causes whose detail decides (the detail's first word, or the part after "<name>: ").
 const BY_DETAIL = new Set(["edge-function-partial", "function-body-unread", "unknown-effect", "call-edge-unfollowed", "rule-partial"]);
 
