@@ -24213,7 +24213,7 @@ function analyzeFunction(project, fnName, files, config) {
       case "reqMethod":
         return [UNKNOWN];
       case "authHeader":
-        return [T("authHeaderMethod", { m: name })];
+        return typeof name === "string" && /^([0-9]{1,9}|groups)$/.test(name) ? [T("authHeader")] : [T("authHeaderMethod", { m: name })];
       case "decoded":
         return [T("taint", { sources: [taintSrc("decoded-jwt", name, node)] })];
       case "honoApp":
@@ -24826,9 +24826,9 @@ function analyzeFunction(project, fnName, files, config) {
       case "authMethod": {
         if (f.m === "getUser" || f.m === "getClaims") {
           const a = n.arguments.length ? args()[0] : [];
-          const fromHeader = a.some((v) => v.k === "authHeader") || !n.arguments.length && f.client?.userAuthHeader;
+          const fromHeader2 = a.some((v) => v.k === "authHeader") || !n.arguments.length && f.client?.userAuthHeader;
           const unverified = f.m === "getUser" && n.arguments.length && !a.some((v) => v.k === "authHeader");
-          const id3 = identityFor(n, { kind: f.m, fromAuthHeader: !!fromHeader, argUnknown: !!unverified, client: f.client });
+          const id3 = identityFor(n, { kind: f.m, fromAuthHeader: !!fromHeader2, argUnknown: !!unverified, client: f.client });
           return [T("authResult", { identity: id3 })];
         }
         return [UNKNOWN];
@@ -25042,7 +25042,8 @@ function analyzeFunction(project, fnName, files, config) {
       const p = hv?.props.get(name);
       if (!p) continue;
       const vals = evaluate(p.node, p.env, depth + 1);
-      if (vals.some((v) => v.k === "authHeader")) out.userAuth = true;
+      const rebuilt = (v) => v.k === "str" && v.parts.some((x) => x.k === "authHeader") && v.parts.every((x) => x.k === "authHeader" || x.k === "lit");
+      if (vals.some((v) => v.k === "authHeader" || rebuilt(v))) out.userAuth = true;
       for (const v of vals.flatMap((x) => x.k === "str" ? x.parts : [x])) {
         if (v.k === "env") {
           const c = classifyEnv(v.name);
@@ -30568,6 +30569,10 @@ function provenance(R, sink, call, depth) {
     if (sink.expanded && v.k === "obj" && !v.spreadTaint && v.props.size && !v.opaque?.length) continue;
     const c = fa.classOf(v);
     if (c === "taint") continue;
+    if (v.k === "authHeader" && (sink.role === "payload-owner" || sink.role === "admin-id" || sink.role === "filter" && /(^|_)(id|uid|uuid|email|phone|username)$/i.test(String(sink.column ?? "")))) {
+      out.unknown = true;
+      continue;
+    }
     if (c === "clean") out.proofs.push(proofKind(v));
     else if (c === "handled") {
       const parts = fa.handledParts(v);
@@ -30775,7 +30780,7 @@ function callerAccess(fa, pos) {
     const modeText = mode === "none" ? "auth 'none'" : "no auth mode Rolelock recognises";
     return off ? { who: "anyone", why: `${offWhy}, and withSupabase is set to ${modeText}.`, gaps } : { who: "public-key", why: `${keyWhy}, and withSupabase is set to ${modeText}.`, gaps };
   }
-  const trusted = fa.identities.some((i) => trustedForCaller(i, pos));
+  const trusted = fa.identities.some((i) => trustedForCaller(fa, i, pos));
   if (trusted) return { who: "signed-in", why: `The caller's user is fetched from the Authorization header before this call, but this value is never tied to them. ${SIGNUP_NOTE}`, gaps, signedIn: true };
   for (const i of fa.identities) {
     if (i.kind === "wrapper-user") continue;
@@ -30785,14 +30790,34 @@ function callerAccess(fa, pos) {
   }
   return off ? { who: "anyone", why: `${offWhy}, and no user check comes before this call.`, gaps: uniq2(gaps) } : { who: "public-key", why: `${keyWhy}. No user check comes before this call.`, gaps: uniq2(gaps) };
 }
-var basicTrust = (i) => !!i && i.fromAuthHeader === true && !i.argUnknown && i.failsClosed === true;
-function trustedForCaller(i, pos) {
+var fromHeader = (i) => !!i && i.fromAuthHeader === true && !i.argUnknown;
+var basicTrust = (i) => fromHeader(i) && i.failsClosed === true;
+function callerStopsWithoutUser(fa, i, pos) {
+  if (!fromHeader(i) || i.kind === "wrapper-user") return false;
+  const ofUser = (v) => (v.k === "user" || v.k === "userField" && TRUST_KINDS.has(`identity:${v.field}`)) && v.identity === i;
+  const nothing = (v) => v.k === "lit" && !v.value;
+  const facts = factsOf(fa, pos.dominators);
+  if (facts.truths.some((t) => {
+    const vals = fa.evaluate(t.expr, null);
+    return vals.some(ofUser) && vals.every((v) => ofUser(v) || nothing(v));
+  })) return true;
+  if (!i.failsClosed || !i.guard?.node || !returnsResponse(fa, i.guard.node.consequent)) return false;
+  return facts.falsities.some((f) => f.expr.type === "BinaryExpression" && f.expr.operator === "instanceof" && f.expr.right?.type === "Identifier" && f.expr.right.name === "Response" && !fa.bindingOf(f.expr.right) && fa.evaluate(f.expr.left, null).some(ofUser));
+}
+function returnsResponse(fa, stmt) {
+  const last = stmt?.type === "BlockStatement" ? stmt.body[stmt.body.length - 1] : stmt;
+  const x = last?.type === "ReturnStatement" ? unwrapExpr(last.argument) : null;
+  const c = x?.type === "NewExpression" ? x.callee : x?.type === "CallExpression" && x.callee?.type === "MemberExpression" ? x.callee.object : null;
+  return c?.type === "Identifier" && c.name === "Response" && !fa.bindingOf(c);
+}
+function trustedForCaller(fa, i, pos) {
+  if (callerStopsWithoutUser(fa, i, pos)) return true;
   if (!basicTrust(i)) return false;
   if (i.kind === "wrapper-user") return pos.handler?.kind === "wrapper" && pos.handler.authMode === "user";
   return !!i.guard?.node && pos.domSet.has(i.guard.node);
 }
 function trustedForValue(fa, i, pos) {
-  if (trustedForCaller(i, pos)) return true;
+  if (trustedForCaller(fa, i, pos)) return true;
   if (!basicTrust(i) || i.kind === "wrapper-user" || !i.guard?.node) return false;
   const exit = i.guard.node.consequent;
   if (alwaysThrows(exit)) return true;

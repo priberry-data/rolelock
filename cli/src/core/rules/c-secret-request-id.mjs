@@ -255,6 +255,12 @@ function provenance(R, sink, call, depth) {
     if (sink.expanded && v.k === "obj" && !v.spreadTaint && v.props.size && !v.opaque?.length) continue;
     const c = fa.classOf(v);
     if (c === "taint") continue;
+    // The sign-in header itself used as somebody's id: the caller typed it, and nothing here checked it (25 Dec 2026).
+    // A header matched against a key or token column is a secret lookup and stays proven.
+    if (v.k === "authHeader" && (sink.role === "payload-owner" || sink.role === "admin-id" || (sink.role === "filter" && /(^|_)(id|uid|uuid|email|phone|username)$/i.test(String(sink.column ?? ""))))) {
+      out.unknown = true;
+      continue;
+    }
     if (c === "clean") out.proofs.push(proofKind(v));
     // A parameter, `this` or a context store is proven only as a parameter of a helper nothing calls or passes
     // around (dead code). Anything else (a callback by name, rows.map(pick), `this.#id`) is unproven; when the flow
@@ -514,7 +520,7 @@ function callerAccess(fa, pos) {
     const modeText = mode === "none" ? "auth 'none'" : "no auth mode Rolelock recognises";
     return off ? { who: "anyone", why: `${offWhy}, and withSupabase is set to ${modeText}.`, gaps } : { who: "public-key", why: `${keyWhy}, and withSupabase is set to ${modeText}.`, gaps };
   }
-  const trusted = fa.identities.some((i) => trustedForCaller(i, pos));
+  const trusted = fa.identities.some((i) => trustedForCaller(fa, i, pos));
   if (trusted) return { who: "signed-in", why: `The caller's user is fetched from the Authorization header before this call, but this value is never tied to them. ${SIGNUP_NOTE}`, gaps, signedIn: true };
   for (const i of fa.identities) {
     if (i.kind === "wrapper-user") continue;
@@ -527,9 +533,35 @@ function callerAccess(fa, pos) {
     : { who: "public-key", why: `${keyWhy}. No user check comes before this call.`, gaps: uniq(gaps) };
 }
 
-const basicTrust = (i) => !!i && i.fromAuthHeader === true && !i.argUnknown && i.failsClosed === true;
+const fromHeader = (i) => !!i && i.fromAuthHeader === true && !i.argUnknown;
+const basicTrust = (i) => fromHeader(i) && i.failsClosed === true;
 
-function trustedForCaller(i, pos) {
+// The code that calls a helper stops when the helper gives no user back, whatever the helper's shape (25 Dec 2026):
+//   const uid = await getUserId(req); if (!uid) return ...            helper: return user?.id ?? null
+//   const { user, error } = await auth(req); if (error || !user) ...  helper: return { user: null, error }
+//   const user = await auth(req); if (user instanceof Response) ...   helper: return new Response(...) on no user
+// The first two need every possible value of the tested expression to be this user or nothing. A value the request can
+// set in between (uid = body.id) is one more possible value, so it proves nothing.
+function callerStopsWithoutUser(fa, i, pos) {
+  if (!fromHeader(i) || i.kind === "wrapper-user") return false;
+  const ofUser = (v) => (v.k === "user" || (v.k === "userField" && TRUST_KINDS.has(`identity:${v.field}`))) && v.identity === i;
+  const nothing = (v) => v.k === "lit" && !v.value;
+  const facts = factsOf(fa, pos.dominators);
+  if (facts.truths.some((t) => { const vals = fa.evaluate(t.expr, null); return vals.some(ofUser) && vals.every((v) => ofUser(v) || nothing(v)); })) return true;
+  if (!i.failsClosed || !i.guard?.node || !returnsResponse(fa, i.guard.node.consequent)) return false;
+  return facts.falsities.some((f) => f.expr.type === "BinaryExpression" && f.expr.operator === "instanceof" && f.expr.right?.type === "Identifier" && f.expr.right.name === "Response" && !fa.bindingOf(f.expr.right) && fa.evaluate(f.expr.left, null).some(ofUser));
+}
+
+// The branch's last statement is `return new Response(...)` (or Response.json(...)).
+function returnsResponse(fa, stmt) {
+  const last = stmt?.type === "BlockStatement" ? stmt.body[stmt.body.length - 1] : stmt;
+  const x = last?.type === "ReturnStatement" ? unwrapExpr(last.argument) : null;
+  const c = x?.type === "NewExpression" ? x.callee : x?.type === "CallExpression" && x.callee?.type === "MemberExpression" ? x.callee.object : null;
+  return c?.type === "Identifier" && c.name === "Response" && !fa.bindingOf(c);
+}
+
+function trustedForCaller(fa, i, pos) {
+  if (callerStopsWithoutUser(fa, i, pos)) return true;
   if (!basicTrust(i)) return false;
   if (i.kind === "wrapper-user") return pos.handler?.kind === "wrapper" && pos.handler.authMode === "user";
   return !!i.guard?.node && pos.domSet.has(i.guard.node);
@@ -538,7 +570,7 @@ function trustedForCaller(i, pos) {
 // The caller's id as a VALUE: the user check must stop the request first. A check in a helper counts when it throws
 // (or returns nothing), because then no id comes back to use.
 function trustedForValue(fa, i, pos) {
-  if (trustedForCaller(i, pos)) return true;
+  if (trustedForCaller(fa, i, pos)) return true;
   if (!basicTrust(i) || i.kind === "wrapper-user" || !i.guard?.node) return false;
   const exit = i.guard.node.consequent;
   if (alwaysThrows(exit)) return true;

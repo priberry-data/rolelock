@@ -1417,7 +1417,9 @@ export function analyzeFunction(project, fnName, files, config) {
       case "reqMethod":
         return [UNKNOWN];
       case "authHeader":
-        return [T("authHeaderMethod", { m: name })];
+        // A piece of the header is still the caller's header: header.split(" ")[1], match(...)?.[1], match(...).groups.
+        // Supabase checks whatever piece it is given (25 Dec 2026: these read as "not from the header").
+        return typeof name === "string" && /^([0-9]{1,9}|groups)$/.test(name) ? [T("authHeader")] : [T("authHeaderMethod", { m: name })];
       case "decoded":
         return [T("taint", { sources: [taintSrc("decoded-jwt", name, node)] })];
       case "honoApp":
@@ -2383,7 +2385,9 @@ export function analyzeFunction(project, fnName, files, config) {
       const p = hv?.props.get(name);
       if (!p) continue;
       const vals = evaluate(p.node, p.env, depth + 1);
-      if (vals.some((v) => v.k === "authHeader")) out.userAuth = true;
+      // `Bearer ${token}` and "Bearer " + token: the caller's token with fixed text around it, and nothing else mixed in.
+      const rebuilt = (v) => v.k === "str" && v.parts.some((x) => x.k === "authHeader") && v.parts.every((x) => x.k === "authHeader" || x.k === "lit");
+      if (vals.some((v) => v.k === "authHeader" || rebuilt(v))) out.userAuth = true;
       for (const v of vals.flatMap((x) => (x.k === "str" ? x.parts : [x]))) {
         if (v.k === "env") {
           const c = classifyEnv(v.name);
