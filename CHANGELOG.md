@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.3 (not released yet)
+## 0.1.3 (25 December 2026)
 
 Two ways a project with something to look at could still get CLEAR. We found them by trying the holes for real, as an
 ordinary signed-up user, on a throwaway Postgres built from the SQL of about 220 public apps.
