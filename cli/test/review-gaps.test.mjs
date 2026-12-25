@@ -60,3 +60,21 @@ ${end}`;
   assert.equal(r.verdict, "NOTHING FOUND");
   assert.match(renderText(r), /Anyone, signed in or not, can call set_role\(\); check who it lets through\. Fix: set the column/);
 });
+
+// Read literally, "raise an error when role is set" refuses the default too: every sign-up then fails with "role cannot
+// be set" (tried on a real Postgres), while Rolelock calls the guard fine.
+test("fix prompts that suggest a guard trigger say to let the column's default through on insert", async () => {
+  const base = (table, col, def) => `create table public.${table} (id uuid primary key references auth.users(id), ${col} text not null default '${def}');
+alter table public.${table} enable row level security;
+create policy u on public.${table} for update to authenticated using (auth.uid() = id) with check (auth.uid() = id);
+create table public.gated (id int);
+alter table public.gated enable row level security;
+create policy g on public.gated for select to authenticated using (exists (select 1 from public.${table} p where p.id = auth.uid() and p.${col} = 'x'));
+`;
+  for (const [table, col, def] of [["profiles", "role", "user"], ["profiles", "plan", "free"], ["profiles", "is_approved", "no"]]) {
+    const r = await analyse({ [M]: base(table, col, def) });
+    const f = r.findings.find((x) => /guard trigger|BEFORE INSERT OR UPDATE/.test(x.prompt));
+    assert.ok(f, `${col}: a finding whose prompt suggests a guard`);
+    assert.match(f.prompt, /On insert, the trigger must allow the column's default value, or new sign-ups will fail: test one sign-up afterwards\./, col);
+  }
+});

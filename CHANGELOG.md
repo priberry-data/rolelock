@@ -13,6 +13,12 @@ ordinary signed-up user, on a throwaway Postgres built from the SQL of about 220
 - The sign-in header itself used as somebody's id (`.eq("user_id", header.replace("Bearer ", ""))`) no longer counts as
   the caller's id: nobody checked it. That place is now listed as unproven.
 
+A fix that could have broken sign-ups:
+
+- The fix prompts suggest a trigger that raises an error when a role or plan "is set". Read literally, that refuses the
+  default value too, and every new sign-up fails. They now say to let the column's default through on insert, and to
+  test a sign-up afterwards. If you added such a trigger from an earlier version's prompt, try signing up once.
+
 Fewer wrong findings, and a report you can read:
 
 - A role, plan or credits write on the review list now says who can call the function it sits in, following every `grant`
