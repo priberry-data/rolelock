@@ -2,6 +2,18 @@
   "name": "rolelock",
   "version": "0.1.3",
   "description": "Finds two holes in Supabase apps: signed-in users who can raise their own role, and edge functions that use the secret key with an id from the request.",
+  "keywords": [
+    "supabase",
+    "row-level-security",
+    "rls",
+    "postgres",
+    "privilege-escalation",
+    "edge-functions",
+    "security",
+    "static-analysis",
+    "github-action",
+    "cli"
+  ],
   "type": "module",
   "bin": {
     "rolelock": "dist/rolelock.mjs"
@@ -24,7 +36,7 @@
   },
   "license": "Apache-2.0",
   "author": "Priberry",
-  "homepage": "https://github.com/priberry-data/rolelock#readme",
+  "homepage": "https://priberry.com/rolelock/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/priberry-data/rolelock.git",
