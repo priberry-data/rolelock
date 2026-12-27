@@ -33,7 +33,7 @@ The engine calls `run` once per project per **model view**, B first over every v
 
 | view label | what it is |
 |---|---|
-| `migrations` | every file in `supabase/migrations/` the CLI applies, in CLI order: the byte order of the file name (changed 29 Nov 2026; it was numeric order of the prefix). If that differs from numeric order, the engine adds a `migration-order-ambiguous` NOT CHECKED entry, so a rule never has to guess. When the first applied file is an old `<14 digits>_init.sql` (before 20211209000000), which the CLI may skip, the engine adds `migration-init-skipped` (29 Nov 2026) |
+| `migrations` | every file in `supabase/migrations/` the CLI applies, in CLI order: the byte order of the file name (changed 29 Nov 2026; it was numeric order of the prefix). If that differs from numeric order, the engine adds a `migration-order-ambiguous` NOT CHECKED entry, so a rule never has to guess. When the first applied file is an old `<14 digits>_init.sql` (before 20211209000000), which the CLI may skip, the engine adds `migration-init-skipped` (29 Nov 2026). Lovable's names until 30 July 2025 (`<14 digits>-<uuid>.sql`) count as applied, with an assumption that says so; the same shape with a typed name adds `migration-name-unclear` (28 Dec 2026) |
 | `migrations (before <file>)` | only when a migration would fail live (duplicate object, missing relation). Postgres rolls that file back, so later files never ran |
 | `migrations + seed.sql` | when `supabase/seed.sql` exists. If `[db.seed] sql_paths` or `[db.migrations] schema_paths` in the config name other files than the defaults, the engine adds `custom-sql-paths` (29 Nov 2026); those files are not modelled yet |
 | `schemas` (and `schemas (before <file>)`) | declarative `supabase/schemas/*.sql` |
@@ -410,6 +410,7 @@ move a verdict toward NOT CHECKED.
 | `statement-unparsed`, `file-unparsed`, `edge-function-unparsed` | couldn't read | parse failure |
 | `file-skipped`, `path-case-variant`, `function-folder-without-entry`, `no-project`, `folder-unreadable`, `psql-include`, `custom-sql-paths`, `config-unreadable` | couldn't read | a file that wasn't opened, or that may not be the one deployed |
 | `migration-order-ambiguous`, `migration-init-skipped` | couldn't read | which SQL ran can't be known |
+| `migration-name-unclear` | couldn't read | a migration has a dash after its 14-digit timestamp and a name someone typed: the CLI skips it, and whether it ran can't be known |
 | `migrations-not-applied` | couldn't read | the migrations folder holds SQL, but no file has a name the CLI applies, so the database came from SQL Rolelock didn't read |
 | `unknown-effect` (DO block, EXECUTE, `*-unknown-relation`, `migration-calls-schema-function`...) | couldn't read | an effect, or a relation the files never create, can't be read |
 | `unknown-effect` (`owner-is-api-role`, `relation-change-on-privileged-table`) | couldn't prove | borderline: the statement and its table are read; Rolelock doesn't model what an API-role owner or an attached table can then do. The S4 row is listed |

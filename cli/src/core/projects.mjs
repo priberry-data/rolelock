@@ -4,7 +4,8 @@
 // A project is a folder named `supabase` that holds config.toml / config.jsonc, a migrations/ folder or a
 // functions/ folder, at the root or nested (monorepos). Every project found is analysed separately.
 //
-// Migrations: only files directly in migrations/ named <digits>_<name>.sql are applied. _Assumption_: this matches
+// Migrations: only files directly in migrations/ named <digits>_<name>.sql are applied, and Lovable's older names (see
+// LOVABLE_NAME). _Assumption_: this matches
 // the Supabase CLI's rule (its pattern is `^([0-9]+)_(.*)\.sql$`); verify against the CLI source before release.
 // Other files are listed as "not applied by the Supabase CLI" and never feed the model.
 //
@@ -30,6 +31,14 @@ import { compareBytes, looksLikeLinkTarget, looksLikeLinkTargetWide, oneLine } f
 // applied" while the CLI applies it (a silent false CLEAR). Only ever run on a base name, which the walker and the
 // file system already bound, and linear: one greedy group before a fixed suffix.
 const MIGRATION_NAME = /^([0-9]+)_(.*)\.sql$/;
+// Lovable's names until 30 July 2025: <14 digits>-<uuid>.sql, or nothing after the dash. The Supabase CLI skips them, but Lovable ran
+// each one on the project's database when it wrote it, so they are read as applied, in the order of their time (28 Dec
+// 2026: leaving them out gave a CLEAR over tables and policies Rolelock never read). A name someone typed after
+// the dash is not matched (TYPED_DASH_NAME).
+const LOVABLE_NAME = /^([0-9]{14})-(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?\.sql$/;
+// The same shape with a name someone typed: whether it ran can't be known from the files, so it is reported (NOT CHECKED).
+const TYPED_DASH_NAME = /^[0-9]{14}-.*\.sql$/;
+const migrationPrefix = (name) => (MIGRATION_NAME.exec(name) ?? LOVABLE_NAME.exec(name))[1];
 // The CLI's deprecated-init rule, copied as is (unanchored, so a 14-digit run inside a longer prefix counts).
 const INIT_SCHEMA_PATTERN = /([0-9]{14})_init\.sql/;
 const INIT_SCHEMA_CUTOFF = 20211209000000;
@@ -56,7 +65,7 @@ export function sortMigrations(names) {
 // True when the order the CLI uses could be read another way: numeric order of the prefix, or JavaScript's default
 // sort (UTF-16 code units, which differs from bytes only for unusual characters after the prefix).
 function orderAmbiguous(sorted) {
-  const numeric = [...sorted].sort((a, b) => compareDigits(MIGRATION_NAME.exec(baseName(a))[1], MIGRATION_NAME.exec(baseName(b))[1]) || compareBytes(a, b));
+  const numeric = [...sorted].sort((a, b) => compareDigits(migrationPrefix(baseName(a)), migrationPrefix(baseName(b))) || compareBytes(a, b));
   const utf16 = [...sorted].sort((a, b) => { const x = baseName(a), y = baseName(b); return x < y ? -1 : x > y ? 1 : compareBytes(a, b); });
   return numeric.some((p, i) => p !== sorted[i]) || utf16.some((p, i) => p !== sorted[i]);
 }
@@ -199,7 +208,8 @@ export function placeholderSpot(rel) {
 export const PLACEHOLDER_TEST = { read: looksLikeLinkTarget, link: looksLikeLinkTargetWide, sniff: oneLine, always: () => true };
 
 export function isMigrationName(file) {
-  return MIGRATION_NAME.test(file.slice(file.lastIndexOf("/") + 1));
+  const name = file.slice(file.lastIndexOf("/") + 1);
+  return MIGRATION_NAME.test(name) || LOVABLE_NAME.test(name);
 }
 
 export function discoverProjects(paths) {
@@ -238,6 +248,6 @@ export function discoverProjects(paths) {
     const migrations = sortMigrations(applied);
     const init = migrations.length ? INIT_SCHEMA_PATTERN.exec(baseName(migrations[0])) : null;
     const initMaybeSkipped = init && Number(init[1]) < INIT_SCHEMA_CUTOFF ? migrations[0] : null;
-    return { root, base, migrations, migrationOrderAmbiguous: orderAmbiguous(migrations), initMaybeSkipped, notApplied: notApplied.sort(compareBytes), schemas, seed, functionsDir: `${root}/functions`, functionNames, files: mine };
+    return { root, base, migrations, lovableNamed: migrations.filter((p) => LOVABLE_NAME.test(baseName(p))).length, unclearNames: direct.filter((p) => !isMigrationName(p) && TYPED_DASH_NAME.test(baseName(p))).sort(compareBytes), migrationOrderAmbiguous: orderAmbiguous(migrations), initMaybeSkipped, notApplied: notApplied.sort(compareBytes), schemas, seed, functionsDir: `${root}/functions`, functionNames, files: mine };
   });
 }

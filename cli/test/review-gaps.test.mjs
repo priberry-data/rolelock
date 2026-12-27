@@ -41,6 +41,37 @@ test("SQL in the migrations folder that the CLI would skip is NOT CHECKED, never
   assert.ok(!some.notChecked.some((n) => n.cause === "migrations-not-applied"), "some are applied: the others are listed as before");
 });
 
+test("Lovable's older migration names (a dash after the time) are read as applied, in time order", async () => {
+  const id = "b56d4f6d-3538-4ac9-b291-d1e933ef45d1";
+  const open = `create table public.profiles (id uuid primary key references auth.users(id), role text not null default 'user');
+alter table public.profiles enable row level security;
+create policy own on public.profiles for update to authenticated using (auth.uid() = id);
+create table public.reports (id uuid primary key, body text);
+alter table public.reports enable row level security;
+create policy admins on public.reports for select to authenticated using (exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin'));\n`;
+  const later = "create table public.notes (id uuid);\nalter table public.notes enable row level security;\n";
+  const dash = `supabase/migrations/20250601000000-${id}.sql`;
+  const mixed = { [dash]: open, "supabase/migrations/20250901000000_x.sql": later };
+  const r = await analyse(mixed);
+  const usual = await analyse({ "supabase/migrations/20250601000000_a.sql": open });
+  assert.equal(usual.findings.length, 1);
+  assert.equal(r.verdict, usual.verdict, "the hole sits in the older file: this used to be CLEAR");
+  assert.equal(r.findings.length, 1);
+  assert.equal(r.read.notApplied.length, 0);
+  assert.ok(r.assumptions.some((a) => a.includes("Lovable's older style")));
+  assert.equal((await analyse({ [dash]: open })).findings.length, 1, "only older names");
+  assert.equal((await analyse({ "supabase/migrations/20250601000000-.sql": open })).findings.length, 1, "nothing after the dash");
+  // A later file with the usual name takes the policy away: the order is by time, not one style after the other.
+  const fixed = await analyse({ ...mixed, "supabase/migrations/20250901000000_x.sql": `${later}drop policy own on public.profiles;\n` });
+  assert.equal(fixed.findings.length, 0);
+  // A name a person typed is still "not applied", and a project without older names says nothing about them.
+  const typed = await analyse({ ...mixed, "supabase/migrations/20250602000000-my-notes.sql": "select 1;" });
+  assert.deepEqual(typed.read.notApplied, ["supabase/migrations/20250602000000-my-notes.sql"]);
+  assert.deepEqual(typed.notChecked.map((n) => n.cause), ["migration-name-unclear"], "it may have run, so never CLEAR");
+  assert.equal((await analyse({ [M]: later, "supabase/migrations/20250602000000-my-notes.sql": "select 1;" })).verdict, "NOT CHECKED");
+  assert.ok(!(await analyse({ [M]: later })).assumptions.some((a) => a.includes("Lovable")));
+});
+
 test("a write Rolelock couldn't prove says who can call the function it sits in", async () => {
   const sql = (end, body = "update public.profiles set role = r where id = u") => `create table public.profiles (id uuid primary key references auth.users(id), role text not null default 'user');
 alter table public.profiles enable row level security;

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.5 (28 December 2026)
+
+- **Lovable's older migrations are read.** In June and July 2025, Lovable named its migrations `<time>-<id>.sql`, with a dash. The
+  Supabase CLI skips those names, so Rolelock did too, although Lovable had run them on the database. In a project with
+  both styles it could say CLEAR while the tables and policies were in files it had only listed as "not applied"; in a
+  project with only the older style it said NOT CHECKED. They are now read as applied, in the order of their time, and
+  the result says so. If a name was typed after the
+  dash (`20260201000000-ai-tables.sql`), nobody can tell from the files whether it ran: that is NOT CHECKED now, with what to do.
+
 ## 0.1.4 (27 December 2026)
 
 - **Rolelock now says when it saw an open table.** It has two checks, and a table that anyone can read is neither, so it could read

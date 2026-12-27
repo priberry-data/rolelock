@@ -357,6 +357,9 @@ async function scanInner(inputFiles, options) {
     // SQL in the migrations folder, and not one file the CLI would apply: the database came from SQL Rolelock never put
     // in the model, so nothing it says about the database holds (25 Dec 2026: this used to be CLEAR).
     if (project.notApplied.length && !project.migrations.length) notChecked.push(nc("migrations-not-applied", { file: project.notApplied[0], detail: `${project.notApplied.length} SQL file${project.notApplied.length === 1 ? "" : "s"}, none named <timestamp>_<name>.sql` }));
+    // Some files read, and others dated with a dash and a typed name (20260201000000-ai-tables.sql). The CLI skips them, but
+    // people and coding agents write them beside Lovable's older files and run them by hand (28 Dec 2026).
+    if (project.migrations.length && project.unclearNames.length) notChecked.push(nc("migration-name-unclear", { file: project.unclearNames[0], detail: `${project.unclearNames.length} SQL file${project.unclearNames.length === 1 ? "" : "s"} with a dash after the timestamp` }));
     // Migration names whose prefixes differ in width (9_ and 10_): the CLI's order (byte order of the name) and the
     // numeric order disagree, and which one the live database used can't be known from the files (29 Nov 2026).
     // A first <14 digits>_init.sql older than 2021-12-09: the Supabase CLI skips it when it is the first entry of the
@@ -521,6 +524,8 @@ async function scanInner(inputFiles, options) {
 
   if (projects.length) {
     assumptions.push("Rolelock read the migrations in the order the Supabase CLI applies them. Confirm they are applied with `supabase migration list`.");
+    const lovable = projects.reduce((n, p) => n + p.lovableNamed, 0);
+    if (lovable) assumptions.push(`Read ${lovable} migration${lovable === 1 ? "" : "s"} named <timestamp>-<id>.sql, Lovable's older style, as applied in the order of ${lovable === 1 ? "its" : "their"} time. The Supabase CLI skips files with these names, so a database set up with \`supabase db push\` doesn't have them.`);
     assumptions.push(opts.defaultGrants ? "Assumes Supabase's old default grants (anon and authenticated get every privilege on new public tables) unless a migration revokes them." : "Run with --no-default-grants: findings that depend only on default grants are kept, at possible.");
     assumptions.push("The sign-up setting is not visible in files, so \"any signed-in user\" means anyone who can sign up.");
   }

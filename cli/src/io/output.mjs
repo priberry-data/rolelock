@@ -58,6 +58,7 @@ export const NC_TEXT = {
   "check-not-built": "This check isn't built yet",
   "rule-bad-candidate": "A check returned something unexpected",
   // The SQL ledger (ROOT-CAUSE 3.1-3.3, 30 Nov 2026).
+  "migration-name-unclear": "The Supabase CLI skips a migration with a dash after its timestamp, so whether this one ran on your database can't be known from the files, and it wasn't read",
   "migrations-not-applied": "No file in the migrations folder has a name the Supabase CLI applies, so the database's real SQL wasn't read",
   "user-writable-column": "Users can set this role, plan, credit or approval column themselves, and nothing in supabase/ gates on it",
   "privileged-write-value-unproven": "A function or trigger writes a role, money or approval column with a value Rolelock couldn't prove",
@@ -134,6 +135,7 @@ export const CAUSE_HINT = {
   "rule-partial": "write the part named here plainly so Rolelock can follow it",
   "check-not-built": "check this by hand until Rolelock ships it",
   "rule-bad-candidate": "rerun with --json and report the error",
+  "migration-name-unclear": "if it ran, change the dash after the timestamp to an underscore; if it didn't, move it out of the migrations folder",
   "migrations-not-applied": "name the files <timestamp>_<name>.sql, or run supabase db pull to get your live database's SQL",
   "user-writable-column": "look for code in your app that trusts it (to show paid features or admin pages, say). If any does, let only your server set it",
   "privileged-write-value-unproven": "set the column from a plain value (a literal, auth.uid(), the column itself, now() or a row of a table API callers can't write), or add a check that only an admin can reach this write",

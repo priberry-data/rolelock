@@ -7060,6 +7060,9 @@ var HAS_WELLFORMED = !!"".isWellFormed;
 
 // src/core/projects.mjs
 var MIGRATION_NAME = /^([0-9]+)_(.*)\.sql$/;
+var LOVABLE_NAME = /^([0-9]{14})-(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?\.sql$/;
+var TYPED_DASH_NAME = /^[0-9]{14}-.*\.sql$/;
+var migrationPrefix = (name) => (MIGRATION_NAME.exec(name) ?? LOVABLE_NAME.exec(name))[1];
 var INIT_SCHEMA_PATTERN = /([0-9]{14})_init\.sql/;
 var INIT_SCHEMA_CUTOFF = 20211209e6;
 function compareDigits(a, b) {
@@ -7073,7 +7076,7 @@ function sortMigrations(names) {
   return [...names].sort((a, b) => compareBytes(baseName(a), baseName(b)) || compareBytes(a, b));
 }
 function orderAmbiguous(sorted) {
-  const numeric = [...sorted].sort((a, b) => compareDigits(MIGRATION_NAME.exec(baseName(a))[1], MIGRATION_NAME.exec(baseName(b))[1]) || compareBytes(a, b));
+  const numeric = [...sorted].sort((a, b) => compareDigits(migrationPrefix(baseName(a)), migrationPrefix(baseName(b))) || compareBytes(a, b));
   const utf16 = [...sorted].sort((a, b) => {
     const x = baseName(a), y = baseName(b);
     return x < y ? -1 : x > y ? 1 : compareBytes(a, b);
@@ -7179,7 +7182,8 @@ function placeholderSpot(rel) {
 }
 var PLACEHOLDER_TEST = { read: looksLikeLinkTarget, link: looksLikeLinkTargetWide, sniff: oneLine, always: () => true };
 function isMigrationName(file) {
-  return MIGRATION_NAME.test(file.slice(file.lastIndexOf("/") + 1));
+  const name = file.slice(file.lastIndexOf("/") + 1);
+  return MIGRATION_NAME.test(name) || LOVABLE_NAME.test(name);
 }
 function discoverProjects(paths) {
   const roots = /* @__PURE__ */ new Set();
@@ -7211,7 +7215,7 @@ function discoverProjects(paths) {
     const migrations = sortMigrations(applied);
     const init = migrations.length ? INIT_SCHEMA_PATTERN.exec(baseName(migrations[0])) : null;
     const initMaybeSkipped = init && Number(init[1]) < INIT_SCHEMA_CUTOFF ? migrations[0] : null;
-    return { root, base, migrations, migrationOrderAmbiguous: orderAmbiguous(migrations), initMaybeSkipped, notApplied: notApplied.sort(compareBytes), schemas, seed, functionsDir: `${root}/functions`, functionNames, files: mine };
+    return { root, base, migrations, lovableNamed: migrations.filter((p) => LOVABLE_NAME.test(baseName(p))).length, unclearNames: direct.filter((p) => !isMigrationName(p) && TYPED_DASH_NAME.test(baseName(p))).sort(compareBytes), migrationOrderAmbiguous: orderAmbiguous(migrations), initMaybeSkipped, notApplied: notApplied.sort(compareBytes), schemas, seed, functionsDir: `${root}/functions`, functionNames, files: mine };
   });
 }
 
@@ -32025,7 +32029,7 @@ function fillPrompt(template, vars = {}, { version, dir } = {}) {
 }
 
 // src/core/version.mjs
-var VERSION = "0.1.4";
+var VERSION = "0.1.5";
 var TOOL = "rolelock";
 var RESULT_SCHEMA = 1;
 
@@ -32315,6 +32319,7 @@ async function scanInner(inputFiles, options) {
     openTables.push(...tablesOpenToAnyone(views.find((v) => v.label === (migs.length ? "migrations" : "schemas"))?.model, project.root));
     read.notApplied.push(...project.notApplied);
     if (project.notApplied.length && !project.migrations.length) notChecked.push(nc("migrations-not-applied", { file: project.notApplied[0], detail: `${project.notApplied.length} SQL file${project.notApplied.length === 1 ? "" : "s"}, none named <timestamp>_<name>.sql` }));
+    if (project.migrations.length && project.unclearNames.length) notChecked.push(nc("migration-name-unclear", { file: project.unclearNames[0], detail: `${project.unclearNames.length} SQL file${project.unclearNames.length === 1 ? "" : "s"} with a dash after the timestamp` }));
     if (project.initMaybeSkipped) notChecked.push(nc("migration-init-skipped", { file: project.initMaybeSkipped, detail: "the Supabase CLI skips a first migration named with a 14-digit timestamp and _init.sql, dated before 2021-12-09, when nothing sorts before it; check with supabase migration list" }));
     if (project.migrationOrderAmbiguous) notChecked.push(nc("migration-order-ambiguous", { file: `${project.root}/migrations`, detail: "give every migration a timestamp of the same width (supabase migration new uses 14 digits)" }));
     const seen = /* @__PURE__ */ new Set();
@@ -32457,6 +32462,8 @@ async function scanInner(inputFiles, options) {
   read.ledger = summariseLedger(ledgerAll);
   if (projects.length) {
     assumptions.push("Rolelock read the migrations in the order the Supabase CLI applies them. Confirm they are applied with `supabase migration list`.");
+    const lovable = projects.reduce((n, p) => n + p.lovableNamed, 0);
+    if (lovable) assumptions.push(`Read ${lovable} migration${lovable === 1 ? "" : "s"} named <timestamp>-<id>.sql, Lovable's older style, as applied in the order of ${lovable === 1 ? "its" : "their"} time. The Supabase CLI skips files with these names, so a database set up with \`supabase db push\` doesn't have them.`);
     assumptions.push(opts.defaultGrants ? "Assumes Supabase's old default grants (anon and authenticated get every privilege on new public tables) unless a migration revokes them." : "Run with --no-default-grants: findings that depend only on default grants are kept, at possible.");
     assumptions.push('The sign-up setting is not visible in files, so "any signed-in user" means anyone who can sign up.');
   }
@@ -32968,6 +32975,7 @@ var NC_TEXT = {
   "check-not-built": "This check isn't built yet",
   "rule-bad-candidate": "A check returned something unexpected",
   // The SQL ledger (ROOT-CAUSE 3.1-3.3, 30 Nov 2026).
+  "migration-name-unclear": "The Supabase CLI skips a migration with a dash after its timestamp, so whether this one ran on your database can't be known from the files, and it wasn't read",
   "migrations-not-applied": "No file in the migrations folder has a name the Supabase CLI applies, so the database's real SQL wasn't read",
   "user-writable-column": "Users can set this role, plan, credit or approval column themselves, and nothing in supabase/ gates on it",
   "privileged-write-value-unproven": "A function or trigger writes a role, money or approval column with a value Rolelock couldn't prove",
@@ -33040,6 +33048,7 @@ var CAUSE_HINT = {
   "rule-partial": "write the part named here plainly so Rolelock can follow it",
   "check-not-built": "check this by hand until Rolelock ships it",
   "rule-bad-candidate": "rerun with --json and report the error",
+  "migration-name-unclear": "if it ran, change the dash after the timestamp to an underscore; if it didn't, move it out of the migrations folder",
   "migrations-not-applied": "name the files <timestamp>_<name>.sql, or run supabase db pull to get your live database's SQL",
   "user-writable-column": "look for code in your app that trusts it (to show paid features or admin pages, say). If any does, let only your server set it",
   "privileged-write-value-unproven": "set the column from a plain value (a literal, auth.uid(), the column itself, now() or a row of a table API callers can't write), or add a check that only an admin can reach this write",
