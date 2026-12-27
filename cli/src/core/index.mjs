@@ -11,7 +11,7 @@
 //     edge function that touches a privileged client, bidi or mixed-script names, caps, unreadable config, a rule
 //     that throws) makes the verdict NOT CHECKED. Never CLEAR.
 import { initParser, parseSqlFile, parserReady, PARSER_VERSION } from "./sql/parse.mjs";
-import { buildModel } from "./sql/state.mjs";
+import { buildModel, hasPrivilege } from "./sql/state.mjs";
 import { deriveMaps } from "./sql/derive.mjs";
 import { colKey, displayKey } from "./sql/ast.mjs";
 import { readConfig } from "./config.mjs";
@@ -31,6 +31,7 @@ export { VERSION } from "./version.mjs";
 export { initParser, WASM_SHA256, wasmMatchesPin } from "./sql/parse.mjs";
 
 export const NOT_VISIBLE = Object.freeze([
+  "Whether your tables are open to strangers. That isn't one of Rolelock's two checks (raising your own role; edge functions that trust an id). For that: npx launch-blockers check.",
   "Changes made in the Supabase dashboard, including which schemas are exposed and whether sign-up is on. Check the live app with greenlit --mine for open tables.",
   "Client-side code (your web or mobile app).",
   "Code outside the supabase/ folder.",
@@ -337,6 +338,7 @@ async function scanInner(inputFiles, options) {
     return seed ? { ...p, seed: true } : p;
   };
 
+  const openTables = [];
   for (const project of projects) {
     if (outOfTime()) break;
     const migs = project.migrations.map((p) => parse(p));
@@ -350,6 +352,7 @@ async function scanInner(inputFiles, options) {
       v.model.derived = deriveMaps(v.model);
       v.model.ledger = sqlTouchPoints(v.model);
     }
+    openTables.push(...tablesOpenToAnyone(views.find((v) => v.label === (migs.length ? "migrations" : "schemas"))?.model, project.root));
     read.notApplied.push(...project.notApplied);
     // SQL in the migrations folder, and not one file the CLI would apply: the database came from SQL Rolelock never put
     // in the model, so nothing it says about the database holds (25 Dec 2026: this used to be CLEAR).
@@ -531,7 +534,7 @@ async function scanInner(inputFiles, options) {
     if (e) ignored.push({ ...f, reason: e.reason });
     else findings.push(f);
   }
-  return finish({ options: opts, findings, ignored, notChecked, assumptions, clearedBy, projects: projectSummaries, read, ignoreProblems: ignore.problems ?? [], touchRows });
+  return finish({ options: opts, findings, ignored, notChecked, assumptions, clearedBy, projects: projectSummaries, read, ignoreProblems: ignore.problems ?? [], touchRows, openTables });
 }
 
 // The ledger rule (ROOT-CAUSE 3.1, 30 Nov 2026): every privileged touch point the enumerator found in a model view
@@ -691,7 +694,18 @@ function summariseLedger(all) {
   return out;
 }
 
-function finish({ options, findings, ignored, notChecked: allNotChecked, assumptions, clearedBy, projects, read, ignoreProblems, touchRows = [] }) {
+// Tables with Row Level Security off that the public key may read. Whether a table is open is not one of Rolelock's two
+// checks and never changes the verdict, but it has read the file that says so: a CLEAR above an open table, with no word
+// about it, reads as "your app is fine" (27 Dec 2026).
+function tablesOpenToAnyone(model, project) {
+  if (!model) return [];
+  return [...model.tables.values()]
+    .filter((t) => !t.external && !t.rls.enabled && model.schemas.get(t.schema)?.exposure === "exposed" && hasPrivilege(t, "anon", "select").granted)
+    .map((t) => ({ table: safeQualified([t.schema, t.name]), file: t.where?.file ?? null, line: t.where?.line ?? null, project }))
+    .sort((a, b) => compareBytes(a.table, b.table));
+}
+
+function finish({ options, findings, ignored, notChecked: allNotChecked, assumptions, clearedBy, projects, read, ignoreProblems, touchRows = [], openTables = [] }) {
   const order = (a, b) => sevRank(b.severity) - sevRank(a.severity) || confRank(b.confidence) - confRank(a.confidence) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   findings.sort(order);
   ignored.sort(order);
@@ -718,6 +732,8 @@ function finish({ options, findings, ignored, notChecked: allNotChecked, assumpt
     touchPoints,
     assumptions,
     clearedBy,
+    openTables: openTables.slice(0, MAX_TOUCH_LIST),
+    openTableCount: openTables.length,
     notVisible: [...NOT_VISIBLE],
     projects,
     read,

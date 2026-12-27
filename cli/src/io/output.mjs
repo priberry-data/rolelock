@@ -227,6 +227,13 @@ export function render(result, { color = false } = {}) {
   const c = (code, s) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);
   const head = { BLOCKED: c("1;31", r.headline), "NOT CHECKED": c("1;33", r.headline), FINDINGS: c("1;33", r.headline), "NOTHING FOUND": c("1;36", r.headline), CLEAR: c("1;32", r.headline) }[r.verdict] ?? r.headline;
   const L = [`rolelock ${r.version} · ${head}`, ""];
+  // Said first, because the verdict above is about Rolelock's own two checks only.
+  if (r.openTables?.length) {
+    const n = r.openTableCount ?? r.openTables.length;
+    const names = r.openTables.slice(0, 5).map((t) => t.table).join(", ");
+    L.push(`Also seen, and not part of the result above: ${plural(n, "table")} with Row Level Security off (${names}${n > 5 ? `, and ${n - 5} more in --json` : ""}).`);
+    L.push(`Anyone with your app's public key can probably read ${n === 1 ? "it" : "them"}. Rolelock doesn't check for open tables. This does: npx launch-blockers check`, "");
+  }
   const list = (all) => {
     if (!all.length) return;
     const fs = byPlace(all);

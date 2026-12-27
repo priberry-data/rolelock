@@ -32025,12 +32025,13 @@ function fillPrompt(template, vars = {}, { version, dir } = {}) {
 }
 
 // src/core/version.mjs
-var VERSION = "0.1.3";
+var VERSION = "0.1.4";
 var TOOL = "rolelock";
 var RESULT_SCHEMA = 1;
 
 // src/core/index.mjs
 var NOT_VISIBLE = Object.freeze([
+  "Whether your tables are open to strangers. That isn't one of Rolelock's two checks (raising your own role; edge functions that trust an id). For that: npx launch-blockers check.",
   "Changes made in the Supabase dashboard, including which schemas are exposed and whether sign-up is on. Check the live app with greenlit --mine for open tables.",
   "Client-side code (your web or mobile app).",
   "Code outside the supabase/ folder.",
@@ -32297,6 +32298,7 @@ async function scanInner(inputFiles, options) {
     const p = parsedCache.get(path4);
     return seed ? { ...p, seed: true } : p;
   };
+  const openTables = [];
   for (const project of projects) {
     if (outOfTime()) break;
     const migs = project.migrations.map((p) => parse3(p));
@@ -32310,6 +32312,7 @@ async function scanInner(inputFiles, options) {
       v.model.derived = deriveMaps(v.model);
       v.model.ledger = sqlTouchPoints(v.model);
     }
+    openTables.push(...tablesOpenToAnyone(views.find((v) => v.label === (migs.length ? "migrations" : "schemas"))?.model, project.root));
     read.notApplied.push(...project.notApplied);
     if (project.notApplied.length && !project.migrations.length) notChecked.push(nc("migrations-not-applied", { file: project.notApplied[0], detail: `${project.notApplied.length} SQL file${project.notApplied.length === 1 ? "" : "s"}, none named <timestamp>_<name>.sql` }));
     if (project.initMaybeSkipped) notChecked.push(nc("migration-init-skipped", { file: project.initMaybeSkipped, detail: "the Supabase CLI skips a first migration named with a 14-digit timestamp and _init.sql, dated before 2021-12-09, when nothing sorts before it; check with supabase migration list" }));
@@ -32466,7 +32469,7 @@ async function scanInner(inputFiles, options) {
     if (e) ignored.push({ ...f, reason: e.reason });
     else findings.push(f);
   }
-  return finish({ options: opts, findings, ignored, notChecked, assumptions, clearedBy, projects: projectSummaries, read, ignoreProblems: ignore.problems ?? [], touchRows });
+  return finish({ options: opts, findings, ignored, notChecked, assumptions, clearedBy, projects: projectSummaries, read, ignoreProblems: ignore.problems ?? [], touchRows, openTables });
 }
 function checkLedger(project, views, viewDisp, viewOwned, notChecked, ledgerAll, tsLedger = null) {
   const seen = new Set(notChecked.map((e) => `${e.cause}|${e.file}|${e.line}`));
@@ -32591,7 +32594,11 @@ function summariseLedger(all) {
   }
   return out;
 }
-function finish({ options, findings, ignored, notChecked: allNotChecked, assumptions, clearedBy, projects, read, ignoreProblems, touchRows = [] }) {
+function tablesOpenToAnyone(model, project) {
+  if (!model) return [];
+  return [...model.tables.values()].filter((t) => !t.external && !t.rls.enabled && model.schemas.get(t.schema)?.exposure === "exposed" && hasPrivilege(t, "anon", "select").granted).map((t) => ({ table: safeQualified([t.schema, t.name]), file: t.where?.file ?? null, line: t.where?.line ?? null, project })).sort((a, b) => compareBytes(a.table, b.table));
+}
+function finish({ options, findings, ignored, notChecked: allNotChecked, assumptions, clearedBy, projects, read, ignoreProblems, touchRows = [], openTables = [] }) {
   const order = (a, b) => sevRank(b.severity) - sevRank(a.severity) || confRank(b.confidence) - confRank(a.confidence) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   findings.sort(order);
   ignored.sort(order);
@@ -32618,6 +32625,8 @@ function finish({ options, findings, ignored, notChecked: allNotChecked, assumpt
     touchPoints,
     assumptions,
     clearedBy,
+    openTables: openTables.slice(0, MAX_TOUCH_LIST),
+    openTableCount: openTables.length,
     notVisible: [...NOT_VISIBLE],
     projects,
     read
@@ -33114,6 +33123,12 @@ function render(result, { color = false } = {}) {
   const c = (code2, s) => color ? `\x1B[${code2}m${s}\x1B[0m` : s;
   const head = { BLOCKED: c("1;31", r.headline), "NOT CHECKED": c("1;33", r.headline), FINDINGS: c("1;33", r.headline), "NOTHING FOUND": c("1;36", r.headline), CLEAR: c("1;32", r.headline) }[r.verdict] ?? r.headline;
   const L = [`rolelock ${r.version} \xB7 ${head}`, ""];
+  if (r.openTables?.length) {
+    const n = r.openTableCount ?? r.openTables.length;
+    const names = r.openTables.slice(0, 5).map((t) => t.table).join(", ");
+    L.push(`Also seen, and not part of the result above: ${plural(n, "table")} with Row Level Security off (${names}${n > 5 ? `, and ${n - 5} more in --json` : ""}).`);
+    L.push(`Anyone with your app's public key can probably read ${n === 1 ? "it" : "them"}. Rolelock doesn't check for open tables. This does: npx launch-blockers check`, "");
+  }
   const list = (all) => {
     if (!all.length) return;
     const fs6 = byPlace(all);
