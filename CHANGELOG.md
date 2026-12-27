@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.4
+
+- **Rolelock now says when it saw an open table.** It has two checks, and a table that anyone can read is neither, so it could read
+  `create table public.profiles (email text)` with no Row Level Security, say CLEAR, and not mention it. The verdict is still
+  about its two checks. Above everything else it now names the tables whose Row Level Security is off and that the public
+  key may read, and says which tool checks for that. In `--json`: `openTables` and `openTableCount`.
+- The list of what no file scan can see now starts with this.
+
 ## 0.1.3 (25 December 2026)
 
 Two ways a project with something to look at could still get CLEAR. We found them by trying the holes for real, as an
