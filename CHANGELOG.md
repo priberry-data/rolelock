@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.4
+## 0.1.4 (27 December 2026)
 
 - **Rolelock now says when it saw an open table.** It has two checks, and a table that anyone can read is neither, so it could read
   `create table public.profiles (email text)` with no Row Level Security, say CLEAR, and not mention it. The verdict is still
