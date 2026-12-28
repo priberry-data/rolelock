@@ -433,7 +433,7 @@ test("paths 2, 3, 4 and 6 on one fixture: sign-up metadata, owner-rights functio
   const definer = assertFinding(r, "definer-function", "plan");
   assert.equal(definer.writePath.function, "set_my_plan");
   assert.equal(definer.column.impact, "money");
-  assert.match(definer.prompt, /Revoke EXECUTE on set_my_plan/);
+  assert.match(definer.prompt, /revoke EXECUTE on set_my_plan from public, anon and authenticated and grant it to service_role.*drop the old version/s);
   // Ids differ per path and are stable names, not lines.
   assert.equal(new Set(r.findings.map((f) => f.id)).size, r.findings.length);
 });
