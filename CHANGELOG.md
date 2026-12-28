@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.6
 
 We followed Rolelock's own fix prompts word for word on test databases. These are the ones that failed.
 
