@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+We followed Rolelock's own fix prompts word for word on test databases. These are the ones that failed.
+
+- The prompt for an edge function that trusts an id from the request told every function to demand a signed-in user. A payment
+  webhook or a scheduled job has none, so every call would have been refused. It now asks who calls the function first.
+- The guard trigger also stops admin pages and database functions that change the column. The prompts say so, and how to let them through.
+- Column grants need INSERT as well as UPDATE when users can add their own row.
+- For a view, the fix is to take INSERT and UPDATE away. Running it with the caller's rights is not enough by itself.
+- Before anything is copied or locked, the prompts ask who holds each role now: anyone could have set their own.
+
 ## 0.1.5 (28 December 2026)
 
 - **Lovable's older migrations are read.** In June and July 2025, Lovable named its migrations `<time>-<id>.sql`, with a dash. The
