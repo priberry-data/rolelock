@@ -32050,7 +32050,7 @@ function fillPrompt(template, vars = {}, { version, dir } = {}) {
 }
 
 // src/core/version.mjs
-var VERSION = "0.1.6";
+var VERSION = "0.1.7";
 var TOOL = "rolelock";
 var RESULT_SCHEMA = 1;
 

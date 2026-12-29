@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.7
+
+Supabase plans to deprecate its `anon` and `service_role` keys in early 2027. Rolelock now reads the new ones as Supabase's docs write them:
+
+- The secret key taken out of `SUPABASE_SECRET_KEYS` is known to be the secret key. Before, it was "a key Rolelock couldn't trace".
+- Supabase's own wrapper, `withSupabase` from `@supabase/server`, is followed: who it lets in, the signed-in user it hands over, and the
+  client that skips every rule. With `Deno.serve(withSupabase(…))` such a function was "not checked"; now it gets an answer.
+- What a user can write into their own profile (`userClaims.userMetadata`) counts as sent by the user, not as proof.
+
 ## 0.1.6
 
 We followed Rolelock's own fix prompts word for word on test databases. These are the ones that failed.
