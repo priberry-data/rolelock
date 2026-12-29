@@ -2739,11 +2739,55 @@ export function analyzeFunction(project, fnName, files, config) {
     return { root: cur ? unwrap(cur) : null, steps };
   };
 
+  // Which plain calls of a module may reach a helper. Asking every call again for every helper took most of the time in
+  // a long function, so a call whose callee has a cached value is filed under the helpers in it. A callee with no
+  // cached value (a cycle) is read again each time, in the order of the code, as if there were no index. A handler that
+  // registers empties the value cache, and the index with it.
+  const siteIndexes = new Map(); // mod -> { cache, byFn: Map<fnNode, positions>, open: positions, busy }
+  const reaches = (x, fnNode) => evaluate(unwrap(x.callee)).some((v) => v.k === "fn" && v.node === fnNode);
+  const plainCallsTo = (mod, plain, fnNode) => {
+    let ix = siteIndexes.get(mod);
+    if (ix?.busy) return plain.filter((x) => reaches(x, fnNode));
+    if (!ix || ix.cache !== nodeCache) siteIndexes.set(mod, (ix = { cache: nodeCache, byFn: new Map(), open: plain.map((_, i) => i), busy: false }));
+    const hits = [...(ix.byFn.get(fnNode) ?? [])];
+    const open = ix.open;
+    const stillOpen = [];
+    ix.busy = true;
+    try {
+      for (const i of open) {
+        const hit = reaches(plain[i], fnNode);
+        if (nodeCache !== ix.cache) {
+          // A handler registered while this callee was read: the calls after it are read with the new values.
+          siteIndexes.delete(mod);
+          const before = hits.filter((j) => j < i);
+          if (hit) before.push(i);
+          for (let j = i + 1; j < plain.length; j++) if (reaches(plain[j], fnNode)) before.push(j);
+          return before.sort((a, b) => a - b).map((j) => plain[j]);
+        }
+        if (hit) hits.push(i);
+        const known = nodeCache.get(NO_ENV)?.get(unwrap(plain[i].callee));
+        if (!known) stillOpen.push(i);
+        else {
+          for (const f of new Set(known.filter((v) => v.k === "fn").map((v) => v.node))) {
+            if (!ix.byFn.has(f)) ix.byFn.set(f, []);
+            ix.byFn.get(f).push(i);
+          }
+        }
+      }
+      ix.open = stillOpen;
+    } catch (e) {
+      siteIndexes.delete(mod); // half filled: never used again
+      throw e;
+    } finally {
+      ix.busy = false;
+    }
+    return hits.sort((a, b) => a - b).map((i) => plain[i]);
+  };
   const callSitesOf = (fnNode) => {
     const sites = [];
     for (const mod of mods.values()) {
       const { plain, complete } = indexOf(mod);
-      for (const x of plain) if (evaluate(unwrap(x.callee)).some((v) => v.k === "fn" && v.node === fnNode)) sites.push(x);
+      for (const x of plainCallsTo(mod, plain, fnNode)) sites.push(x);
       if (!complete) partial("analysis-budget", mod.ast.program);
     }
     return sites;
