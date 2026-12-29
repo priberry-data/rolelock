@@ -24051,7 +24051,7 @@ function analyzeFunction(project, fnName, files, config) {
     if (/@supabase\/storage-js/.test(s) && name === "StorageClient") return T("sbSubCtor", { sub: "storage", spec: s });
     if (/@supabase\/(auth-js|gotrue-js)/.test(s) && (name === "GoTrueAdminApi" || name === "AuthAdminApi")) return T("sbSubCtor", { sub: "admin", spec: s });
     if (name === "*") return T("remoteNs", { spec: s });
-    if (s.includes("@supabase/server") || s.includes("supabase/server")) return name === "withSupabase" ? T("withSupabase") : T("remote", { spec: s, name });
+    if (s.includes("@supabase/server") || s.includes("supabase/server")) return name === "withSupabase" && !/\/adapters\//.test(s) ? T("withSupabase") : T("remote", { spec: s, name });
     if (HTTP_LIB.test(s)) return T("httpLib", { spec: s });
     if (s.includes("jwt-decode") || s.includes("jwt_decode")) return T("jwtDecode");
     if (s.includes("stripe")) return T("stripeCtor");
@@ -24165,7 +24165,7 @@ function analyzeFunction(project, fnName, files, config) {
         return [UNKNOWN];
       case "user":
         if (name === "user") return [o];
-        if (name === "user_metadata" || name === "raw_user_meta_data") return [T("taint", { sources: [taintSrc("user-metadata", null, node)] })];
+        if (name === "user_metadata" || name === "userMetadata" || name === "raw_user_meta_data") return [T("taint", { sources: [taintSrc("user-metadata", null, node)] })];
         return [T("userField", { identity: o.identity, field: name })];
       case "param":
         return [o];
@@ -24176,6 +24176,8 @@ function analyzeFunction(project, fnName, files, config) {
         return o.synth ? [UNKNOWN] : [methodOf(o, name)];
       case "env":
         return typeof o.name === "string" && o.name !== "?" ? [methodOf(o, name)] : [UNKNOWN];
+      case "keyMap":
+        return [T("env", { name: o.name })];
       case "userField":
         if (o.field === "app_metadata") return [T("userField", { identity: o.identity, field: `app_metadata.${name}` })];
         return [methodOf(o, name)];
@@ -24206,7 +24208,7 @@ function analyzeFunction(project, fnName, files, config) {
         if (name === "supabaseAdmin") return [clientValue(node ?? o.node, { kind: "wrapper", privilege: "secret", keySource: { kind: "wrapper" } })];
         if (name === "supabase") return [clientValue(node ?? o.node, { kind: "wrapper", privilege: "user", keySource: { kind: "wrapper" } })];
         if (name === "body" || name === "json" || name === "input") return [T("taint", { sources: [taintSrc("wrapper-body", null, node)] })];
-        if (name === "user" || name === "claims") return [T("user", { identity: o.identity })];
+        if (name === "user" || name === "claims" || name === "userClaims" || name === "jwtClaims") return [T("user", { identity: o.identity })];
         return [UNKNOWN];
       case "verifiedEvent":
         return [T("verifiedEvent", { verification: o.verification })];
@@ -24845,7 +24847,9 @@ function analyzeFunction(project, fnName, files, config) {
         const a = args()[0] ?? [];
         const t = mergeTaint(a);
         if (a.some((v) => v.k === "decoded")) return [T("decoded")];
-        return t ? [t] : [UNKNOWN];
+        if (t) return [t];
+        const maps = a.filter((v) => v.k === "env" && /(SECRET|PUBLISHABLE)_KEYS$/i.test(String(v.name))).map((v) => T("keyMap", { name: v.name }));
+        return maps.length ? maps : [UNKNOWN];
       }
       case "atob": {
         const a = args()[0] ?? [];
@@ -25111,6 +25115,7 @@ function analyzeFunction(project, fnName, files, config) {
   const KEY_PROP = /^(apikey|authorization|.*key|.*token|.*secret)$/i;
   const holdsKey = (vals, depth, level = 0, keyPos = false) => {
     for (const v of vals) {
+      if (v.k === "keyMap" && classifyEnv(v.name) === "secret") return true;
       if (v.k === "env" && (classifyEnv(v.name) === "secret" || keyPos && classifyEnv(v.name) === "unknown")) return true;
       if (v.k === "lit" && literalKeyPrivilege(v.value)?.privilege === "secret") return true;
       if (v.k === "str" && level < 4 && holdsKey(v.parts, depth, level + 1, keyPos)) return true;
@@ -25252,6 +25257,24 @@ function analyzeFunction(project, fnName, files, config) {
     }
     return true;
   };
+  const WEAKEST = ["none", "publishable", "user", "secret"];
+  const wrapperMode = (node) => {
+    if (node.arguments.length < 2) return null;
+    const cfg = evaluate(node.arguments[0]);
+    if (cfg.length !== 1 || cfg[0].k !== "obj" || cfg[0].spreadTaint || cfg[0].opaque) return null;
+    const plain2 = unwrap(cfg[0].node);
+    if (plain2?.type === "ObjectExpression" && plain2.properties.some((p) => p.type === "SpreadElement" || p.computed)) return null;
+    const authP = cfg[0].props.get("auth") ?? cfg[0].props.get("allow");
+    if (!authP) return "user";
+    const words = evaluate(authP.node, authP.env).flatMap((v) => v.k === "array" ? v.parts : [v]);
+    let weakest = 3;
+    for (const v of words) {
+      const at = v.k === "lit" && typeof v.value === "string" ? WEAKEST.indexOf(v.value.replace(/^(publishable|secret):.+$/, "$1")) : -1;
+      if (at < 0) return null;
+      weakest = Math.min(weakest, at);
+    }
+    return words.length ? WEAKEST[weakest] : null;
+  };
   if (entryMod) {
     const handlersComplete = walkNodes(entryMod.ast.program, (node) => {
       if (!isCall(node)) return;
@@ -25267,7 +25290,8 @@ function analyzeFunction(project, fnName, files, config) {
             fv = h ? evaluate(h.node, h.env).find((v) => v.k === "fn") : null;
           }
           if (fv) addHandler("deno", fv, node);
-          else if (fnArg && evaluate(fnArg).some((v) => v.k === "appFetch")) {
+          else if (fnArg && isCall(unwrap(fnArg)) && evaluate(unwrap(unwrap(fnArg).callee)).some((v) => v.k === "withSupabase")) {
+          } else if (fnArg && evaluate(fnArg).some((v) => v.k === "appFetch")) {
           } else if (!(fnArg && isMember(unwrap(fnArg)) && propName(unwrap(fnArg)) === "fetch")) partial("handler-unrecognised", node);
           return;
         }
@@ -25278,10 +25302,7 @@ function analyzeFunction(project, fnName, files, config) {
           return;
         }
         if (cv.k === "withSupabase") {
-          const opts = node.arguments.length > 1 ? evaluate(node.arguments[0]).find((v) => v.k === "obj") : null;
-          const authP = opts?.props.get("auth");
-          const modeVals = authP ? evaluate(authP.node, authP.env) : [];
-          const authMode = modeVals.length && modeVals.every((v) => v.k === "lit" && typeof v.value === "string" && v.value === modeVals[0].value) ? modeVals[0].value : null;
+          const authMode = wrapperMode(node);
           const fv = evaluate(node.arguments[node.arguments.length - 1]).find((v) => v.k === "fn");
           const identity = authMode === "user" ? identityFor(node, { kind: "wrapper-user", fromAuthHeader: true, argUnknown: false, client: null }) : null;
           if (identity) identity.failsClosed = true;

@@ -1220,7 +1220,7 @@ export function analyzeFunction(project, fnName, files, config) {
     if (/@supabase\/storage-js/.test(s) && name === "StorageClient") return T("sbSubCtor", { sub: "storage", spec: s });
     if (/@supabase\/(auth-js|gotrue-js)/.test(s) && (name === "GoTrueAdminApi" || name === "AuthAdminApi")) return T("sbSubCtor", { sub: "admin", spec: s });
     if (name === "*") return T("remoteNs", { spec: s });
-    if (s.includes("@supabase/server") || s.includes("supabase/server")) return name === "withSupabase" ? T("withSupabase") : T("remote", { spec: s, name });
+    if (s.includes("@supabase/server") || s.includes("supabase/server")) return name === "withSupabase" && !/\/adapters\//.test(s) ? T("withSupabase") : T("remote", { spec: s, name });
     // HTTP libraries (Hunt round 4, H4-10): a request through them is read like fetch.
     if (HTTP_LIB.test(s)) return T("httpLib", { spec: s });
     if (s.includes("jwt-decode") || s.includes("jwt_decode")) return T("jwtDecode");
@@ -1356,7 +1356,7 @@ export function analyzeFunction(project, fnName, files, config) {
       case "user":
         if (name === "user") return [o];
         // (added for Check C) user_metadata is set by the user themselves, so it is a request value, never identity.
-        if (name === "user_metadata" || name === "raw_user_meta_data") return [T("taint", { sources: [taintSrc("user-metadata", null, node)] })];
+        if (name === "user_metadata" || name === "userMetadata" || name === "raw_user_meta_data") return [T("taint", { sources: [taintSrc("user-metadata", null, node)] })];
         return [T("userField", { identity: o.identity, field: name })];
       case "param":
         // (added for Check C) a field of a parameter we couldn't follow is still that parameter.
@@ -1370,6 +1370,9 @@ export function analyzeFunction(project, fnName, files, config) {
         return o.synth ? [UNKNOWN] : [methodOf(o, name)];
       case "env":
         return typeof o.name === "string" && o.name !== "?" ? [methodOf(o, name)] : [UNKNOWN];
+      case "keyMap":
+        // JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS"))["default"]: whichever key is picked, it is one of that kind.
+        return [T("env", { name: o.name })];
       case "userField":
         // (added for Check C) app_metadata is written only with the secret key: user.app_metadata.role stays identity.
         if (o.field === "app_metadata") return [T("userField", { identity: o.identity, field: `app_metadata.${name}` })];
@@ -1404,7 +1407,8 @@ export function analyzeFunction(project, fnName, files, config) {
         if (name === "supabaseAdmin") return [clientValue(node ?? o.node, { kind: "wrapper", privilege: "secret", keySource: { kind: "wrapper" } })];
         if (name === "supabase") return [clientValue(node ?? o.node, { kind: "wrapper", privilege: "user", keySource: { kind: "wrapper" } })];
         if (name === "body" || name === "json" || name === "input") return [T("taint", { sources: [taintSrc("wrapper-body", null, node)] })];
-        if (name === "user" || name === "claims") return [T("user", { identity: o.identity })];
+        // (28 Dec 2026) @supabase/server 1.x names the caller userClaims (id) and jwtClaims (sub).
+        if (name === "user" || name === "claims" || name === "userClaims" || name === "jwtClaims") return [T("user", { identity: o.identity })];
         return [UNKNOWN];
       case "verifiedEvent":
         return [T("verifiedEvent", { verification: o.verification })];
@@ -2155,7 +2159,10 @@ export function analyzeFunction(project, fnName, files, config) {
         const a = args()[0] ?? [];
         const t = mergeTaint(a);
         if (a.some((v) => v.k === "decoded")) return [T("decoded")];
-        return t ? [t] : [UNKNOWN];
+        if (t) return [t];
+        // (28 Dec 2026) Supabase hands functions their new keys as JSON: SUPABASE_SECRET_KEYS and SUPABASE_PUBLISHABLE_KEYS.
+        const maps = a.filter((v) => v.k === "env" && /(SECRET|PUBLISHABLE)_KEYS$/i.test(String(v.name))).map((v) => T("keyMap", { name: v.name }));
+        return maps.length ? maps : [UNKNOWN];
       }
       case "atob": {
         const a = args()[0] ?? [];
@@ -2465,6 +2472,7 @@ export function analyzeFunction(project, fnName, files, config) {
   const KEY_PROP = /^(apikey|authorization|.*key|.*token|.*secret)$/i;
   const holdsKey = (vals, depth, level = 0, keyPos = false) => {
     for (const v of vals) {
+      if (v.k === "keyMap" && classifyEnv(v.name) === "secret") return true;
       if (v.k === "env" && (classifyEnv(v.name) === "secret" || (keyPos && classifyEnv(v.name) === "unknown"))) return true;
       if (v.k === "lit" && literalKeyPrivilege(v.value)?.privilege === "secret") return true;
       if (v.k === "str" && level < 4 && holdsKey(v.parts, depth, level + 1, keyPos)) return true;
@@ -2621,6 +2629,28 @@ export function analyzeFunction(project, fnName, files, config) {
     return true;
   };
 
+  // Who withSupabase lets in (@supabase/server 1.x), as its weakest mode: "none", "publishable", "user" or "secret".
+  // A list lets in anyone any entry lets in, "secret:jobs" is still a secret key, and with neither auth nor the older
+  // allow the package asks for a signed-in user. Null when any possible value isn't one of those words.
+  const WEAKEST = ["none", "publishable", "user", "secret"];
+  const wrapperMode = (node) => {
+    if (node.arguments.length < 2) return null;
+    const cfg = evaluate(node.arguments[0]);
+    if (cfg.length !== 1 || cfg[0].k !== "obj" || cfg[0].spreadTaint || cfg[0].opaque) return null;
+    const plain = unwrap(cfg[0].node);
+    if (plain?.type === "ObjectExpression" && plain.properties.some((p) => p.type === "SpreadElement" || p.computed)) return null;
+    const authP = cfg[0].props.get("auth") ?? cfg[0].props.get("allow");
+    if (!authP) return "user";
+    const words = evaluate(authP.node, authP.env).flatMap((v) => (v.k === "array" ? v.parts : [v]));
+    let weakest = 3;
+    for (const v of words) {
+      const at = v.k === "lit" && typeof v.value === "string" ? WEAKEST.indexOf(v.value.replace(/^(publishable|secret):.+$/, "$1")) : -1;
+      if (at < 0) return null;
+      weakest = Math.min(weakest, at);
+    }
+    return words.length ? WEAKEST[weakest] : null;
+  };
+
   if (entryMod) {
     const handlersComplete = walkNodes(entryMod.ast.program, (node) => {
       if (!isCall(node)) return;
@@ -2637,7 +2667,10 @@ export function analyzeFunction(project, fnName, files, config) {
             fv = h ? evaluate(h.node, h.env).find((v) => v.k === "fn") : null;
           }
           if (fv) addHandler("deno", fv, node);
-          else if (fnArg && evaluate(fnArg).some((v) => v.k === "appFetch")) {
+          // Deno.serve(withSupabase({ auth }, handler)): the wrapper's own call registers the handler.
+          else if (fnArg && isCall(unwrap(fnArg)) && evaluate(unwrap(unwrap(fnArg).callee)).some((v) => v.k === "withSupabase")) {
+            /* read below, at the withSupabase call */
+          } else if (fnArg && evaluate(fnArg).some((v) => v.k === "appFetch")) {
             /* app.fetch: handlers registered through the app */
           } else if (!(fnArg && isMember(unwrap(fnArg)) && propName(unwrap(fnArg)) === "fetch")) partial("handler-unrecognised", node);
           return;
@@ -2649,11 +2682,7 @@ export function analyzeFunction(project, fnName, files, config) {
           return;
         }
         if (cv.k === "withSupabase") {
-          const opts = node.arguments.length > 1 ? evaluate(node.arguments[0]).find((v) => v.k === "obj") : null;
-          const authP = opts?.props.get("auth");
-          // (changed for Check C) the auth mode counts only when every possible value is the same literal.
-          const modeVals = authP ? evaluate(authP.node, authP.env) : [];
-          const authMode = modeVals.length && modeVals.every((v) => v.k === "lit" && typeof v.value === "string" && v.value === modeVals[0].value) ? modeVals[0].value : null;
+          const authMode = wrapperMode(node);
           const fv = evaluate(node.arguments[node.arguments.length - 1]).find((v) => v.k === "fn");
           const identity = authMode === "user" ? identityFor(node, { kind: "wrapper-user", fromAuthHeader: true, argUnknown: false, client: null }) : null;
           if (identity) identity.failsClosed = true;

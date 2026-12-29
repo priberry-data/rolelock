@@ -268,6 +268,48 @@ test("C caller: withSupabase auth modes", async () => {
   await expectClear(W("secret", body));
 });
 
+// (28 Dec 2026) Supabase's new keys and @supabase/server 1.x, as its docs write them.
+const SDK = (config, body, head = "") => ({ "supabase/functions/f/index.ts": `import { withSupabase } from "npm:@supabase/server@1";\n${head}export default {\n  fetch: withSupabase(${config}, async (req, ctx) => {\n  const { id } = await req.json();\n  ${body}\n  return Response.json({ ok: true });\n}),\n};\n`, "supabase/config.toml": OFF("f") });
+const DEL = 'await ctx.supabaseAdmin.from("notes").delete().eq("id", id);';
+
+test("C withSupabase 1.x: the caller is ctx.userClaims.id or ctx.jwtClaims.sub, never the metadata users write", async () => {
+  const by = (who) => `await ctx.supabaseAdmin.from("notes").delete().eq("id", id).eq("user_id", ${who});`;
+  await expectClear(SDK('{ auth: "user" }', by("ctx.userClaims!.id")));
+  await expectClear(SDK('{ auth: "user" }', by("ctx.jwtClaims!.sub")));
+  await expectFinding(SDK('{ auth: "user" }', by("ctx.userClaims!.userMetadata!.owner")), "signed-in-untied");
+  await expectFinding(SDK('{ auth: "user" }', by("ctx.jwtClaims!.user_metadata!.owner")), "signed-in-untied");
+  // Nobody has to be signed in here, so the claims prove nothing.
+  await expectFinding(SDK('{ auth: ["user", "none"] }', by("ctx.userClaims?.id")), "no-user");
+});
+
+test("C withSupabase 1.x: lists, named keys, the default and the older allow", async () => {
+  const who = async (config, code) => cFindings(await expectFinding(SDK(config, DEL), code))[0].caller.who;
+  assert.equal(await who("{}", "signed-in-untied"), "signed-in"); // the package's default is "user"
+  assert.equal(await who('{ allow: "user" }', "signed-in-untied"), "signed-in");
+  assert.equal(await who('{ auth: ["user", "secret"] }', "signed-in-untied"), "signed-in");
+  assert.equal(await who('{ auth: ["user", "none"] }', "no-user"), "anyone");
+  assert.equal(await who('{ auth: ["secret", "publishable:web"] }', "no-user"), "public-key");
+  await expectClear(SDK('{ auth: "secret:jobs" }', DEL));
+  await expectClear(SDK('{ auth: "secret:*" }', DEL));
+  // Settings that can't be read are never taken for the default.
+  for (const config of ["{ ...opts }", "opts", '{ [key]: "none" }', '{ auth: "secrets" }', "{ auth: mode }"]) assert.equal(await who(config, "no-user"), "anyone", config);
+});
+
+test("C withSupabase 1.x: Deno.serve(withSupabase(...)) is read in full", async () => {
+  const f = { "supabase/functions/f/index.ts": `import { withSupabase } from "npm:@supabase/server@1";\nDeno.serve(withSupabase({ auth: "user" }, async (req, ctx) => {\n  const { id } = await req.json();\n  ${DEL}\n  return Response.json({});\n}));\n` };
+  const r = await expectFinding(f, "signed-in-untied");
+  assert.equal(limitsOf(r).length, 0);
+});
+
+test("C new keys: the key picked from SUPABASE_SECRET_KEYS is the secret key; from SUPABASE_PUBLISHABLE_KEYS it isn't", async () => {
+  const F = (name, pick) => ({ "supabase/functions/f/index.ts": `import { createClient } from "npm:@supabase/supabase-js@2";\nconst keys = JSON.parse(Deno.env.get("${name}")!);\nconst db = createClient(Deno.env.get("SUPABASE_URL")!, ${pick});\nDeno.serve(async (req) => {\n  const { id } = await req.json();\n  await db.from("notes").delete().eq("id", id);\n  return Response.json({});\n});\n` });
+  for (const pick of ['keys["default"]', "keys.default", 'keys["jobs"]']) {
+    const r = await expectFinding(F("SUPABASE_SECRET_KEYS", pick), "no-user");
+    assert.equal(cFindings(r)[0].severity, cFindings(await expectFinding(project('const { id } = await req.json();\n  await admin.from("notes").delete().eq("id", id);'), "no-user"))[0].severity);
+  }
+  await expectClear(F("SUPABASE_PUBLISHABLE_KEYS", 'keys["default"]'));
+});
+
 // ---------------------------------------------------------------- ties, each with a near miss
 
 test("C tie: the request id replaced by the caller's id clears", async () => {
