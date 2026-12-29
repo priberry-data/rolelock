@@ -6294,9 +6294,9 @@ function applySqlText(model, sql, ctx) {
     applyStatement(model, k, s.stmt[k], { ...ctx, stmt: null });
   }
 }
-function buildModel(parsedFiles, opts = {}) {
+function buildModel(parsedFiles2, opts = {}) {
   const model = createModel(opts);
-  parsedFiles.forEach((p, i) => applyParsedFile(model, p, { fileIndex: i, seed: !!p.seed }));
+  parsedFiles2.forEach((p, i) => applyParsedFile(model, p, { fileIndex: i, seed: !!p.seed }));
   return model;
 }
 
@@ -22489,7 +22489,10 @@ var SKIP_KEYS = /* @__PURE__ */ new Set(["loc", "start", "end", "extra", "leadin
 function isNode(x) {
   return x && typeof x === "object" && typeof x.type === "string";
 }
+var KIDS = /* @__PURE__ */ Symbol("children");
 function children(node) {
+  const known = node[KIDS];
+  if (known !== void 0 && known.of === node) return known.list;
   const out = [];
   for (const k of Object.keys(node)) {
     if (SKIP_KEYS.has(k)) continue;
@@ -22498,6 +22501,7 @@ function children(node) {
       for (const x of v) if (isNode(x)) out.push(x);
     } else if (isNode(v)) out.push(v);
   }
+  if (Object.isExtensible(node)) node[KIDS] = { of: node, list: out };
   return out;
 }
 var isFunctionNode = (n) => n && (n.type === "FunctionDeclaration" || n.type === "FunctionExpression" || n.type === "ArrowFunctionExpression" || n.type === "ObjectMethod" || n.type === "ClassMethod" || n.type === "ClassPrivateMethod");
@@ -22654,14 +22658,19 @@ function buildScopes(ast, { maxNodes = 3e5 } = {}) {
   return { root, scopes, parents, lookup, scopeFor, memberWrites, truncated, all };
 }
 function walkNodes(rootNode, visit, limit = 3e5) {
-  const stack = [[rootNode, null]];
+  const nodes = [rootNode];
+  const parentOf = [null];
   let n = 0;
-  while (stack.length) {
-    const [node, parent] = stack.pop();
+  while (nodes.length) {
+    const node = nodes.pop();
+    const parent = parentOf.pop();
     if (++n > limit) return false;
     if (visit(node, parent) === false) continue;
     const kids = children(node);
-    for (let i = kids.length - 1; i >= 0; i--) stack.push([kids[i], node]);
+    for (let i = kids.length - 1; i >= 0; i--) {
+      nodes.push(kids[i]);
+      parentOf.push(node);
+    }
   }
   return true;
 }
@@ -22906,6 +22915,14 @@ function resolveAlias(maps, spec) {
   }
   return null;
 }
+var parsedFiles = /* @__PURE__ */ new WeakMap();
+function parsedOnce(files, path4) {
+  let known = parsedFiles.get(files);
+  if (!known) parsedFiles.set(files, known = /* @__PURE__ */ new Map());
+  let r = known.get(path4);
+  if (!r) known.set(path4, r = parseTs(path4, files.get(path4)));
+  return r;
+}
 function findFile(files, path4) {
   if (files.has(path4)) return path4;
   for (const ext of CODE_EXTENSIONS) if (files.has(path4 + ext)) return path4 + ext;
@@ -22957,12 +22974,12 @@ function loadFunction(project, fnName, files, fnConfig, importMapFlags = []) {
     const { path: path4, depth } = queue.shift();
     if (seen.has(path4)) continue;
     seen.add(path4);
-    const r = parseTs(path4, files.get(path4));
+    const r = parsedOnce(files, path4);
     if (!r.ok) {
       fn.unparsed.push({ file: path4, line: r.line, col: r.col, code: r.code });
       continue;
     }
-    const scopes = buildScopes(r.ast);
+    const scopes = r.scopes ??= buildScopes(r.ast);
     if (scopes.truncated) fn.partial.push({ reason: "file-too-complex", file: path4, line: 1 });
     const mod = { path: path4, ast: r.ast, scopes, imports: /* @__PURE__ */ new Map(), depth };
     fn.modules.set(path4, mod);
@@ -23174,9 +23191,15 @@ function analyzeFunction(project, fnName, files, config) {
     const m = node ? modOfNode.get(node) : null;
     return m ? `${m.path}:${node.loc?.start.line ?? 0}` : null;
   };
+  const bindingKnown = /* @__PURE__ */ new WeakMap();
   const bindingOf = (ident) => {
+    const known = bindingKnown.get(ident);
+    if (known !== void 0) return known;
     const mod = modOfNode.get(ident);
-    return mod ? mod.scopes.lookup(ident.name, ident) : null;
+    if (!mod) return null;
+    const b = mod.scopes.lookup(ident.name, ident);
+    bindingKnown.set(ident, b);
+    return b;
   };
   const resolveImport = (b, seen = /* @__PURE__ */ new Set()) => {
     const mod = modOfNode.get(b.id);
@@ -24084,12 +24107,18 @@ function analyzeFunction(project, fnName, files, config) {
     if (!nodeIds.has(node)) nodeIds.set(node, nextNodeId++);
     return nodeIds.get(node);
   };
+  const srcKeys = /* @__PURE__ */ new WeakMap();
+  const srcKey = (src) => {
+    let k = srcKeys.get(src);
+    if (k === void 0) srcKeys.set(src, k = `${src.kind}|${src.field ?? ""}|${nodeId(src.node)}|${src.pick ?? ""}`);
+    return k;
+  };
   const mergeTaint = (vals) => {
     const sources = [];
     const seenSrc = /* @__PURE__ */ new Set();
     const add = (list) => {
       for (const src of list) {
-        const k = `${src.kind}|${src.field ?? ""}|${nodeId(src.node)}|${src.pick ?? ""}`;
+        const k = srcKey(src);
         if (seenSrc.has(k)) continue;
         seenSrc.add(k);
         if (sources.length >= MAX_SOURCES) {
@@ -25343,11 +25372,50 @@ function analyzeFunction(project, fnName, files, config) {
     }
     return { root: cur ? unwrap(cur) : null, steps };
   };
+  const siteIndexes = /* @__PURE__ */ new Map();
+  const reaches = (x, fnNode) => evaluate(unwrap(x.callee)).some((v) => v.k === "fn" && v.node === fnNode);
+  const plainCallsTo = (mod, plain2, fnNode) => {
+    let ix = siteIndexes.get(mod);
+    if (ix?.busy) return plain2.filter((x) => reaches(x, fnNode));
+    if (!ix || ix.cache !== nodeCache) siteIndexes.set(mod, ix = { cache: nodeCache, byFn: /* @__PURE__ */ new Map(), open: plain2.map((_, i) => i), busy: false });
+    const hits = [...ix.byFn.get(fnNode) ?? []];
+    const open = ix.open;
+    const stillOpen = [];
+    ix.busy = true;
+    try {
+      for (const i of open) {
+        const hit = reaches(plain2[i], fnNode);
+        if (nodeCache !== ix.cache) {
+          siteIndexes.delete(mod);
+          const before = hits.filter((j) => j < i);
+          if (hit) before.push(i);
+          for (let j = i + 1; j < plain2.length; j++) if (reaches(plain2[j], fnNode)) before.push(j);
+          return before.sort((a, b) => a - b).map((j) => plain2[j]);
+        }
+        if (hit) hits.push(i);
+        const known = nodeCache.get(NO_ENV)?.get(unwrap(plain2[i].callee));
+        if (!known) stillOpen.push(i);
+        else {
+          for (const f of new Set(known.filter((v) => v.k === "fn").map((v) => v.node))) {
+            if (!ix.byFn.has(f)) ix.byFn.set(f, []);
+            ix.byFn.get(f).push(i);
+          }
+        }
+      }
+      ix.open = stillOpen;
+    } catch (e) {
+      siteIndexes.delete(mod);
+      throw e;
+    } finally {
+      ix.busy = false;
+    }
+    return hits.sort((a, b) => a - b).map((i) => plain2[i]);
+  };
   const callSitesOf = (fnNode) => {
     const sites = [];
     for (const mod of mods.values()) {
       const { plain: plain2, complete } = indexOf(mod);
-      for (const x of plain2) if (evaluate(unwrap(x.callee)).some((v) => v.k === "fn" && v.node === fnNode)) sites.push(x);
+      for (const x of plainCallsTo(mod, plain2, fnNode)) sites.push(x);
       if (!complete) partial("analysis-budget", mod.ast.program);
     }
     return sites;
@@ -25377,7 +25445,25 @@ function analyzeFunction(project, fnName, files, config) {
   };
   const MAX_ENVS = 40;
   const isHelperFn = (fnNode) => !!fnNode && !FA.handlers.some((h) => h.node === fnNode) && fnNode.params?.length > 0;
+  let envLists = /* @__PURE__ */ new Map();
+  let envListsFor = "";
   const envsOf = (fnNode, depth = 0) => {
+    const now = `${handlerEpoch}|${FA.handlers.length}`;
+    if (now !== envListsFor) {
+      envLists = /* @__PURE__ */ new Map();
+      envListsFor = now;
+    }
+    const lists = envLists;
+    const kept = lists.get(fnNode)?.[depth];
+    if (kept) return kept;
+    const out = buildEnvs(fnNode, depth);
+    if (envListsFor === `${handlerEpoch}|${FA.handlers.length}` && lists === envLists) {
+      if (!lists.has(fnNode)) lists.set(fnNode, []);
+      lists.get(fnNode)[depth] = out;
+    }
+    return out;
+  };
+  const buildEnvs = (fnNode, depth) => {
     const out = [];
     for (const site of sitesOf(fnNode)) {
       const outer = enclosingFunction(site);
@@ -26125,9 +26211,14 @@ function analyzeFunction(project, fnName, files, config) {
     else if (!p || isFunctionNode(p)) v.failsClosed = true;
     v.tryNode = p?.type === "TryStatement" ? p : null;
   }
+  const taintLists = /* @__PURE__ */ new WeakMap();
   FA.taintOf = (node, call = null) => {
     if (!node) return [];
-    const vals = evaluate(node, call?.env ?? null);
+    const env = call?.env ?? null;
+    const cached = () => nodeCache.get(env && env.size ? env : NO_ENV)?.get(node);
+    const kept = taintLists.get(cached());
+    if (kept) return kept;
+    const vals = evaluate(node, env);
     const out = [];
     const seen = /* @__PURE__ */ new Set();
     for (const v of vals) {
@@ -26139,6 +26230,8 @@ function analyzeFunction(project, fnName, files, config) {
         out.push({ kind: s.kind, field: s.field, where: s.where, ...s.pick ? { pick: s.pick } : {} });
       }
     }
+    const from = cached();
+    if (from) taintLists.set(from, out);
     return out;
   };
   FA.valueKinds = (node, call = null) => [...new Set(evaluate(node, call?.env ?? null).map((v) => v.k === "userField" ? `identity:${v.field}` : v.k))];
