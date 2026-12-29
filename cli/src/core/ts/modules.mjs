@@ -313,6 +313,17 @@ function resolveAlias(maps, spec) {
   return null;
 }
 
+// A shared file (_shared/cors.ts) is parsed once per scan, not once for every function that imports it. The tree and its
+// scopes are only read after this, so functions can share them.
+const parsedFiles = new WeakMap(); // files of one scan -> Map<path, parse result>
+function parsedOnce(files, path) {
+  let known = parsedFiles.get(files);
+  if (!known) parsedFiles.set(files, (known = new Map()));
+  let r = known.get(path);
+  if (!r) known.set(path, (r = parseTs(path, files.get(path))));
+  return r;
+}
+
 function findFile(files, path) {
   if (files.has(path)) return path;
   for (const ext of CODE_EXTENSIONS) if (files.has(path + ext)) return path + ext;
@@ -375,12 +386,12 @@ export function loadFunction(project, fnName, files, fnConfig, importMapFlags = 
     const { path, depth } = queue.shift();
     if (seen.has(path)) continue;
     seen.add(path);
-    const r = parseTs(path, files.get(path));
+    const r = parsedOnce(files, path);
     if (!r.ok) {
       fn.unparsed.push({ file: path, line: r.line, col: r.col, code: r.code });
       continue;
     }
-    const scopes = buildScopes(r.ast);
+    const scopes = (r.scopes ??= buildScopes(r.ast));
     if (scopes.truncated) fn.partial.push({ reason: "file-too-complex", file: path, line: 1 });
     const mod = { path, ast: r.ast, scopes, imports: new Map(), depth };
     fn.modules.set(path, mod);

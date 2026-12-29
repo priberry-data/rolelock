@@ -168,9 +168,15 @@ export function analyzeFunction(project, fnName, files, config) {
   };
 
   // ---------- binding resolution ----------
+  const bindingKnown = new WeakMap(); // identifier -> its binding or null: scopes are complete once a module is loaded
   const bindingOf = (ident) => {
+    const known = bindingKnown.get(ident);
+    if (known !== undefined) return known;
     const mod = modOfNode.get(ident);
-    return mod ? mod.scopes.lookup(ident.name, ident) : null;
+    if (!mod) return null;
+    const b = mod.scopes.lookup(ident.name, ident);
+    bindingKnown.set(ident, b);
+    return b;
   };
 
   // Resolve an import binding to the exported value in a local module: { mod, node } or remote/unknown marker.
@@ -1258,6 +1264,12 @@ export function analyzeFunction(project, fnName, files, config) {
     if (!nodeIds.has(node)) nodeIds.set(node, nextNodeId++);
     return nodeIds.get(node);
   };
+  const srcKeys = new WeakMap(); // source -> its key: a source is never changed after it is made
+  const srcKey = (src) => {
+    let k = srcKeys.get(src);
+    if (k === undefined) srcKeys.set(src, (k = `${src.kind}|${src.field ?? ""}|${nodeId(src.node)}|${src.pick ?? ""}`));
+    return k;
+  };
   const mergeTaint = (vals) => {
     // Sources are kept once each (same kind, field and place). Past MAX_SOURCES the read is partial: values are
     // never silently dropped.
@@ -1265,7 +1277,7 @@ export function analyzeFunction(project, fnName, files, config) {
     const seenSrc = new Set();
     const add = (list) => {
       for (const src of list) {
-        const k = `${src.kind}|${src.field ?? ""}|${nodeId(src.node)}|${src.pick ?? ""}`;
+        const k = srcKey(src);
         if (seenSrc.has(k)) continue;
         seenSrc.add(k);
         if (sources.length >= MAX_SOURCES) {
@@ -3665,9 +3677,16 @@ export function analyzeFunction(project, fnName, files, config) {
   }
 
   // ---------- query helpers for rules ----------
+  // Rules ask this of the same node once per request value, so the answer is kept with the cached values it was made
+  // from: values that weren't cached (a cycle, a handler registering) are read again, as before. Callers only read it.
+  const taintLists = new WeakMap(); // cached values -> sources
   FA.taintOf = (node, call = null) => {
     if (!node) return [];
-    const vals = evaluate(node, call?.env ?? null);
+    const env = call?.env ?? null;
+    const cached = () => nodeCache.get(env && env.size ? env : NO_ENV)?.get(node);
+    const kept = taintLists.get(cached());
+    if (kept) return kept;
+    const vals = evaluate(node, env);
     const out = [];
     const seen = new Set();
     for (const v of vals) {
@@ -3679,6 +3698,8 @@ export function analyzeFunction(project, fnName, files, config) {
         out.push({ kind: s.kind, field: s.field, where: s.where, ...(s.pick ? { pick: s.pick } : {}) });
       }
     }
+    const from = cached();
+    if (from) taintLists.set(from, out);
     return out;
   };
   // What kind of value is this? 'identity' (caller's id from a verified getUser), 'verified-event', 'literal', ...

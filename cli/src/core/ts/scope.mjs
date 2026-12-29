@@ -13,8 +13,12 @@ export function isNode(x) {
   return x && typeof x === "object" && typeof x.type === "string";
 }
 
-// Children of a Babel node, skipping positions and type annotations.
+// Children of a Babel node, skipping positions and type annotations. Kept per node: a parsed tree never changes, and
+// the analysis walks the same functions many times. Callers must not change the list.
+const childrenOf = new WeakMap();
 export function children(node) {
+  const known = childrenOf.get(node);
+  if (known) return known;
   const out = [];
   for (const k of Object.keys(node)) {
     if (SKIP_KEYS.has(k)) continue;
@@ -23,6 +27,7 @@ export function children(node) {
       for (const x of v) if (isNode(x)) out.push(x);
     } else if (isNode(v)) out.push(v);
   }
+  childrenOf.set(node, out);
   return out;
 }
 
