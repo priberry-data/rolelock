@@ -9,6 +9,13 @@ Supabase plans to deprecate its `anon` and `service_role` keys in early 2027. Ro
   client that skips every rule. With `Deno.serve(withSupabase(…))` such a function was "not checked"; now it gets an answer.
 - What a user can write into their own profile (`userClaims.userMetadata`) counts as sent by the user, not as proof.
 
+Large apps:
+
+- **Long functions are read to the end more often, and holes near their end are found.** Rolelock stops reading a function after a set number
+  of steps and says "not checked". It spent many of them reading the same values again; now each is read once.
+- **Large apps finish sooner.** A file that several functions import is parsed once, not once for each. On the four largest apps we tried, processor
+  time fell by a fifth to two thirds, and the largest now finishes inside the 60-second limit.
+
 ## 0.1.6
 
 We followed Rolelock's own fix prompts word for word on test databases. These are the ones that failed.

@@ -2819,7 +2819,28 @@ export function analyzeFunction(project, fnName, files, config) {
   // call-site values too (handler -> outer(body.id) -> inner(id)), up to 3 helper levels and 40 paths.
   const MAX_ENVS = 40;
   const isHelperFn = (fnNode) => !!fnNode && !FA.handlers.some((h) => h.node === fnNode) && fnNode.params?.length > 0;
+  // The envs of a helper are kept, so values read in them are reused by every call in that helper. Fresh ones for each
+  // call read the same values again and again, and long functions ran out of their analysis budget on that. They
+  // depend on which functions are handlers, so a new handler drops them.
+  let envLists = new Map(); // fnNode -> [envs at depth 0, 1, ...]
+  let envListsFor = "";
   const envsOf = (fnNode, depth = 0) => {
+    const now = `${handlerEpoch}|${FA.handlers.length}`;
+    if (now !== envListsFor) {
+      envLists = new Map();
+      envListsFor = now;
+    }
+    const lists = envLists;
+    const kept = lists.get(fnNode)?.[depth];
+    if (kept) return kept;
+    const out = buildEnvs(fnNode, depth);
+    if (envListsFor === `${handlerEpoch}|${FA.handlers.length}` && lists === envLists) {
+      if (!lists.has(fnNode)) lists.set(fnNode, []);
+      lists.get(fnNode)[depth] = out;
+    }
+    return out;
+  };
+  const buildEnvs = (fnNode, depth) => {
     const out = [];
     for (const site of sitesOf(fnNode)) {
       const outer = enclosingFunction(site);
