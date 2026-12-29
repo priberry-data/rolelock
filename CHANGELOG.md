@@ -13,6 +13,7 @@ Large apps:
 
 - **Long functions are read to the end more often, and holes near their end are found.** Rolelock stops reading a function after a set number
   of steps and says "not checked". It spent many of them reading the same values again; now each is read once.
+  **A large app may show findings that weren't there before.** They are in code Rolelock hadn't reached.
 - **Large apps finish sooner.** A file that several functions import is parsed once, not once for each. On the largest app we tried,
   processor time fell from 108 to 42 seconds. The old version stopped at its 60-second limit there; this one finishes.
 
