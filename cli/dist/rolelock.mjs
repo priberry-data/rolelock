@@ -33096,6 +33096,7 @@ var NC_TEXT = {
   "call-edge-unfollowed": "A call into a function that writes a role, money or approval column couldn't be followed",
   "touch-not-dispositioned": "A privileged place (a role, money or approval write, or a secret-key call in an edge function) wasn't decided by any check"
 };
+var NO_TABLE = "no migration creates this table before this line. If it was made in the Supabase dashboard, its rules aren't in your files: check them there. If another migration creates it, that one has to run first";
 var PARTIAL_HINT = {
   "client-not-followed": "pass the database client to the function that uses it as a plain argument, or create it in that function",
   "token-checked-by-unmodelled-call": "verify the token with supabase.auth.getUser(token), getClaims or jose's jwtVerify so Rolelock can see it",
@@ -33112,6 +33113,11 @@ var PARTIAL_HINT = {
   "import-map-in-ignored-config": "the Supabase CLI ignores config.toml when config.json exists; set import_map in config.json and delete it from config.toml",
   "import-map-ambiguous": "keep one import map per function (the deno.json next to its entry file) and remove the alias from the other maps, or make them agree",
   "import-map-deploy-flag": "point --import-map at a file inside supabase/ with a plain relative path, or drop the flag and use the function's own deno.json",
+  // No migration creates the table before this statement: most often it was made in the Supabase dashboard (30 Dec 2026).
+  "policy-on-unknown-relation": NO_TABLE,
+  "alter-unknown-relation": NO_TABLE,
+  "trigger-on-unknown-relation": NO_TABLE,
+  "grant-on-unknown-relation": NO_TABLE,
   // Hunt round 4 (29 Nov 2026).
   "relation-unresolved": "write the table name with its schema (public.profiles) or set search_path on the function, so Rolelock knows which table it writes",
   "edge-write-table-unknown": "scan the folder whose migrations create this table (or keep the migrations and functions in one supabase/ folder)",

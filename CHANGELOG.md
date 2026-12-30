@@ -17,6 +17,11 @@ Large apps:
 - **Large apps finish sooner.** A file that several functions import is parsed once, not once for each. On the largest app we tried,
   processor time fell from 108 to 42 seconds. The old version stopped at its 60-second limit there; this one finishes.
 
+Clearer advice:
+
+- When a migration changes a table that no migration creates, most often because it was made in the Supabase dashboard, Rolelock told you to
+  rewrite the statement. That didn't help. It now says the table is missing from your files, and where to look.
+
 ## 0.1.6
 
 We followed Rolelock's own fix prompts word for word on test databases. These are the ones that failed.
